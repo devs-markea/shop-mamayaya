@@ -50,7 +50,7 @@ class PaymentController extends Controller
         }
 
         $token = $this->session->resolve($request);
-        $cart = $this->readCart($token, '[resumen]');
+        $cart = $this->readCart($request, $token, '[resumen]');
 
         // An empty cart WITH the order pointer means a purchase was closed here: to the
         // acknowledgement while it hasn't been seen, to the menu once it has (repeating
@@ -114,7 +114,7 @@ class PaymentController extends Controller
 
         // If the cart doesn't answer the screen is served anyway: the bank account is
         // what one comes here to read.
-        $cart = $this->readCart($token, '[transferencia]');
+        $cart = $this->readCart($request, $token, '[transferencia]');
 
         // Without an order there's nothing to transfer: an account inviting to pay for
         // nothing.
@@ -152,7 +152,7 @@ class PaymentController extends Controller
 
         // If the cart doesn't answer the screen is served anyway: how it's paid is what
         // one comes here to read.
-        $cart = $this->readCart($token, '[efectivo]');
+        $cart = $this->readCart($request, $token, '[efectivo]');
 
         // TWO GUARDS, AND THE ORDER MATTERS. An empty cart isn't fixed on /mamayaya/datos
         // (filling in an address creates no lines), so it goes first.
@@ -179,11 +179,17 @@ class PaymentController extends Controller
         ]);
     }
 
-    /** The session's cart, or null when the read fails (which does NOT count as empty). */
-    private function readCart(string $token, string $tag): ?array
+    /**
+     * The session's cart, or null when the read fails (which does NOT count as empty). In
+     * the draft's mode, the one the checkout sends: it decides which combos form, so the
+     * amount painted here is the one charged (CartService::alignMode).
+     */
+    private function readCart(Request $request, string $token, string $tag): ?array
     {
+        $mode = CheckoutDraft::parse($request->cookie(config('shop.cookies.checkout')))['deliveryType'];
+
         try {
-            return $this->cart->get($token);
+            return $this->cart->forMode($token, $mode);
         } catch (Throwable $e) {
             Log::error("{$tag} fallo GET /api/cart", ['error' => $e->getMessage()]);
 

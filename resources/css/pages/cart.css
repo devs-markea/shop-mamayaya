@@ -59,6 +59,57 @@
   color: var(--sf-success);
 }
 
+/* ---------------------------------------------------------------------------
+   Block: combo-hints — los avisos de modalidad de los combos ("Taquiza es solo
+   para recoger"). Los de "agrega mas productos" ya no se pintan (2026-12-21).
+   ---------------------------------------------------------------------------
+   Un solo bloque con un renglon por aviso, sobre el fondo de .info-note: varios
+   avisos sueltos pesaban demasiado y repetian el nombre del combo. Cada renglon
+   lleva a la derecha su accion, cambiar la modalidad.
+   --------------------------------------------------------------------------- */
+.combo-hints {
+  padding: 4px 16px;
+  border-radius: 16px;
+  background-color: var(--sf-accent-tint);
+  color: var(--sf-accent);
+}
+
+.combo-hint {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+}
+.combo-hint + .combo-hint {
+  border-top: 1px solid var(--sf-accent-edge);
+}
+
+.combo-hint__text {
+  flex: 1 1 auto;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+}
+
+/* La accion: cambiar la modalidad, que arma el combo en el acto. */
+.combo-hint__action {
+  flex: 0 0 auto;
+  padding: 6px 12px;
+  border-radius: 100px;
+  background-color: var(--sf-accent);
+  color: var(--sf-white);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 16px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.combo-hint__action:hover {
+  color: var(--sf-white);
+  opacity: 0.9;
+}
+
 /* Element: error — la API rechazo un cambio de cantidad o un borrado.
    Oculto por defecto con el atributo hidden. */
 .order-list__error {

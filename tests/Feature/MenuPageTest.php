@@ -167,4 +167,24 @@ class MenuPageTest extends TestCase
             ->assertSee('id="delivery-pickup" value="recoger" checked', false)
             ->assertSee('data-delivery="pickup"', false);
     }
+
+    /**
+     * D36: the card of a dish that's in combos carries the «Combo» badge, in the promotion's
+     * place and in the SAME format: no style of its own for combos.
+     */
+    #[Test]
+    public function el_platillo_en_combos_lleva_la_insignia_combo(): void
+    {
+        $products = $this->products();
+        $products[2]['combos'] = [['id' => '12', 'name' => 'Taquiza', 'label' => '20%', 'deliveryScope' => 'pickup']];
+
+        $this->fakeShopApi(products: Http::response(['data' => $products]));
+
+        $response = $this->get('/mamayaya')->assertOk();
+
+        $this->assertMatchesRegularExpression('/<span class="promo-badge product-card__promo"\s+title="Taquiza"\s*>.*?<span class="promo-badge__label">Combo<\/span>/s', $response->getContent());
+        // The dish with its own promotion keeps its badge, and both share the class.
+        $response->assertSee('<span class="promo-badge__label">20%</span>', false)
+            ->assertDontSee('promo-badge--', false);
+    }
 }

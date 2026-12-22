@@ -30,3 +30,15 @@
   line-height: 20px;
   color: var(--sf-accent);
 }
+
+/* Element: condicion — la del envio gratis por monto y distancia ("aplica en
+   entregas de hasta 3 km..."), bajo la barra. Letra de nota (Inter 500 12/16,
+   como .info-note__text) y tinta suave: es la letra pequena de la promesa, y el
+   dorado se queda para lo que falta. */
+.shipping-progress__note {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  color: var(--sf-ink-soft);
+}

@@ -32,10 +32,11 @@ import { mountLocationMap } from '../lib/location-map';
 import { createMapPicker } from '../lib/map-picker';
 import {
   coordsFromMapsUrl,
+  freeShippingNote,
+  freeShippingRuleFrom,
   otherSpot,
   quoteFromResponse,
   resolveShipping,
-  type FreeShippingRule,
   type ShippingQuote,
   type ShippingQuoteResponse,
 } from '../lib/shipping';
@@ -151,39 +152,37 @@ if (form) {
   let quote: ShippingQuote | null = hasSharedLocation(saved) ? saved.shipping : null;
 
   // --- Tarjeta de resumen (desktop) ---
-  // La misma tarjeta de /mamayaya/carrito, con la cuenta del pedido. Aqui los importes de
-  // los productos no se mueven —eso es del carrito—, pero el envio si, y por dos
-  // caminos: compartir una ubicacion lo mide, y el switch de entrega lo quita
-  // entero. Las dos cosas pasan en esta pantalla, asi que la tarjeta se vuelve a
+  // La misma tarjeta de /mamayaya/carrito, con la cuenta del pedido. El envio se mueve
+  // por dos caminos: compartir una ubicacion lo mide, y el switch de entrega lo quita
+  // entero. Y desde los combos el switch mueve tambien los productos: un combo solo
+  // para recoger se arma o se deshace al cambiar el modo (ver onCart abajo). Las dos cosas pasan en esta pantalla, asi que la tarjeta se vuelve a
   // resolver con la MISMA funcion que uso el servidor (src/lib/shipping.ts) en
   // lugar de arrastrar el importe con el que se cargo la pagina.
   const amount = (name: string): number => Number.parseFloat(form.dataset[name] ?? '') || 0;
 
-  const products = amount('products');
-  const threshold = amount('threshold');
+  let products = amount('products');
+  // La regla de envio gratis del negocio, tal como la pinto el servidor.
+  const freeShipping = freeShippingRuleFrom(form.dataset);
 
-  const freeShipping: FreeShippingRule = {
-    mode:
-      form.dataset.freeShipping === 'always'
-        ? 'always'
-        : form.dataset.freeShipping === 'threshold'
-          ? 'threshold'
-          : 'none',
-    threshold: threshold || null,
-  };
+  // La nota del envio gratis por monto y distancia: explica el importe de la
+  // tarjeta —gratis, cuanto falta o por que se cobra la distancia—, y por eso se
+  // reescribe en los mismos momentos que ella. Con otro modo nunca dice nada.
+  const freeNote = form.querySelector<HTMLElement>('[data-free-note]');
+  const freeNoteText = form.querySelector<HTMLElement>('[data-free-note-text]');
 
   const repaintSummary = (): void => {
+    const pickup = checkedDeliveryType(form) === 'pickup';
+
     paintCartSummary(form, {
       subtotal: amount('subtotal'),
       discount: amount('discount'),
       products,
-      shipping: resolveShipping({
-        pickup: checkedDeliveryType(form) === 'pickup',
-        quote,
-        products,
-        freeShipping,
-      }),
+      shipping: resolveShipping({ pickup, quote, products, freeShipping }),
     });
+
+    const note = freeShippingNote({ pickup, quote, products, freeShipping });
+    if (freeNoteText) freeNoteText.textContent = note;
+    if (freeNote) freeNote.hidden = note === '';
   };
 
   // --- Selector de codigo de pais ---
@@ -258,6 +257,16 @@ if (form) {
     // pregunta: al recoger no hay punto que pedir y los tres campos de la
     // direccion dejan de ser obligatorios.
     syncContinue();
+  }, (cart) => {
+    // El carrito con el modo nuevo: un combo que solo vale en uno de los dos se
+    // arma o se deshace, y con el cambian los importes. Se dejan en los data-* de
+    // los que lee la tarjeta y se vuelve a resolver, envio gratis incluido.
+    products = cart.total;
+    form.dataset.products = String(cart.total);
+    form.dataset.subtotal = String(cart.subtotal);
+    form.dataset.discount = String(cart.discountTotal);
+
+    repaintSummary();
   });
 
   // --- Ubicacion ---

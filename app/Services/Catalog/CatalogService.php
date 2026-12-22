@@ -19,7 +19,7 @@ use App\Support\Price;
  *
  * Product shape (API, camelCase): {id, slug, name, description, category: {id, name,
  * description}, basePrice, image: {url, alt}, available, unavailableReason, promotion,
- * featured: ?{isFeatured, position}}.
+ * combos: list<{id, name, label, deliveryScope}>, featured: ?{isFeatured, position}}.
  */
 class CatalogService
 {
@@ -42,6 +42,12 @@ class CatalogService
     private const UNAVAILABLE_LABEL = [
         'no_price' => 'Sin precio',
         'out_of_schedule' => 'Fuera de horario',
+    ];
+
+    /** Where a combo applies, when it isn't both modes. */
+    private const COMBO_SCOPE_LABEL = [
+        'delivery' => 'Solo a domicilio',
+        'pickup' => 'Solo para recoger',
     ];
 
     /** Card names are cut at 24 characters so the promo badge fits on the same line. */
@@ -354,6 +360,12 @@ class CatalogService
      *   discount with savings       struck-through original + final (+ savings)
      *   discount without savings    a `special` that lowers some variants but not the
      *                               cheapest: labelled by how many it reaches
+     *   combos, no promotion        the "Combo" badge in the promotion's place, and the
+     *                               dish's own price: it only discounts inside a combo
+     *
+     * A dish in a combo has no other promotion (D32 and D34 of the combo rules: neither
+     * its own nor its category's), so the two can't meet. If they ever did, the
+     * promotion is painted: it's the one that discounts the dish on its own.
      *
      * @return array{label: string, detailLabel: string, name: string, original: float|int|null, price: float|int, savings: float|int, note: ?string}|null
      */
@@ -362,7 +374,7 @@ class CatalogService
         $promotion = $item['promotion'] ?? null;
 
         if (! is_array($promotion)) {
-            return null;
+            return self::comboView($item);
         }
 
         $discount = $promotion['discount'] ?? null;
@@ -418,6 +430,61 @@ class CatalogService
             'savings' => $discount['savings'],
             'note' => $partial,
         ];
+    }
+
+    /**
+     * The "Combo" badge of a dish that's in combos (D36): in the promotion's place and in
+     * the same format (the same <x-promo-badge>), with the combos' names in its title. The price is the dish's own; what each combo costs
+     * is explained on the product page (comboOffers()). Null without combos: the API
+     * only sends the ones that can be used now.
+     */
+    private static function comboView(array $item): ?array
+    {
+        $combos = array_values(array_filter($item['combos'] ?? [], 'is_array'));
+
+        if ($combos === []) {
+            return null;
+        }
+
+        return [
+            'label' => 'Combo',
+            'detailLabel' => 'Combo',
+            'name' => implode(' · ', array_map(fn (array $combo) => (string) ($combo['name'] ?? ''), $combos)),
+            'original' => null,
+            'price' => $item['basePrice'],
+            'savings' => 0,
+            'note' => null,
+        ];
+    }
+
+    /**
+     * The combos the dish is in, ready for <x-combo-offers> on its page (D36): each with its
+     * discount label, where it applies, its dishes (linked, except the page's own) and the
+     * "from" price the API resolves with the cheapest variant of each dish, optional ones
+     * included. It computes no amount.
+     *
+     * @return list<array{name: string, label: string, scope: ?string, items: list<array{quantity: int, name: string, href: ?string, required: bool}>, originalPrice: float|int, finalPrice: float|int, repeatable: bool}>
+     */
+    public static function comboOffers(array $product): array
+    {
+        $self = (string) ($product['slug'] ?? '');
+
+        return array_values(array_map(fn (array $combo) => [
+            'name' => (string) $combo['name'],
+            'label' => (string) $combo['label'],
+            'scope' => self::COMBO_SCOPE_LABEL[$combo['deliveryScope'] ?? 'all'] ?? null,
+            'items' => array_map(fn (array $item) => [
+                'quantity' => (int) $item['quantity'],
+                'name' => (string) $item['name'],
+                'href' => ($item['productSlug'] ?? '') !== '' && (string) $item['productSlug'] !== $self
+                    ? self::productHref(['slug' => $item['productSlug']])
+                    : null,
+                'required' => (bool) ($item['required'] ?? true),
+            ], $combo['items'] ?? []),
+            'originalPrice' => $combo['originalPrice'] ?? 0,
+            'finalPrice' => $combo['finalPrice'] ?? 0,
+            'repeatable' => (bool) ($combo['repeatable'] ?? false),
+        ], array_filter($product['combos'] ?? [], 'is_array')));
     }
 
     /**

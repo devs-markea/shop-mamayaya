@@ -11,9 +11,13 @@ namespace App\Support;
  * earned by crossing a cart amount the browser already knows: the summary turns "Gratis"
  * on the "+" that crosses it, without a round trip.
  *
- * Quote shape: {cost: ?number, km: ?number, lat: ?number, lng: ?number, quoteId: string,
- * serviceable: bool, free: bool, notice: string}.
+ * Quote shape: {cost: ?number, regularCost: ?number, km: ?number, lat: ?number, lng: ?number,
+ * quoteId: string, serviceable: bool, free: bool, notice: string}.
  * Result shape: {state: none|free|pending|quoted, cost: number, km?: ?number}.
+ *
+ * Free shipping rule (`delivery.freeShipping` of GET /api/store): {mode, threshold, maxKm}.
+ * Modes: none, always, threshold (from a cart amount) and threshold_distance (from a cart
+ * amount AND within `maxKm` road kilometres; otherwise the distance rate is charged).
  */
 final class Shipping
 {
@@ -38,6 +42,10 @@ final class Shipping
 
         return [
             'cost' => $number($value['cost'] ?? null),
+            // What this point pays WITHOUT free shipping (tier + extra km). With a free quote
+            // `cost` is 0, and this is what the store charges if the cart drops below the
+            // amount, without quoting again. Null in drafts written before it existed.
+            'regularCost' => $number($value['regularCost'] ?? null),
             'km' => $km === null ? null : round($km * 10) / 10,
             'lat' => $coordinate($value['lat'] ?? null),
             'lng' => $coordinate($value['lng'] ?? null),
@@ -63,6 +71,7 @@ final class Shipping
 
         return self::parseQuote([
             'cost' => $data['cost'] ?? null,
+            'regularCost' => $data['regularCost'] ?? null,
             'km' => $data['distanceKm'] ?? null,
             'lat' => $asked['lat'] ?? null,
             'lng' => $asked['lng'] ?? null,
@@ -78,7 +87,10 @@ final class Shipping
      * has none; out of area there's nothing to promise (before free shipping on purpose);
      * free shipping wins over the amount; then the amount; without one, "Por cotizar".
      *
-     * @param  array{mode: string, threshold: ?number}|null  $freeShipping
+     * With `threshold_distance` free shipping is the MAIN rule and the rate the secondary one,
+     * so it has its own branch (see resolveByDistance()).
+     *
+     * @param  array{mode: string, threshold: ?number, maxKm?: ?number}|null  $freeShipping
      */
     public static function resolve(bool $pickup, ?array $quote, float|int $products, ?array $freeShipping): array
     {
@@ -88,6 +100,10 @@ final class Shipping
 
         if ($quote && ! $quote['serviceable']) {
             return ['state' => 'pending', 'cost' => 0];
+        }
+
+        if (self::byDistance($freeShipping)) {
+            return self::resolveByDistance($quote, $products, $freeShipping);
         }
 
         if ($quote['free'] ?? false) {
@@ -110,6 +126,170 @@ final class Shipping
         }
 
         return ['state' => 'quoted', 'cost' => $quote['cost'], 'km' => $quote['km']];
+    }
+
+    /**
+     * Free shipping from an amount AND within a distance. Port of resolveByDistance() in
+     * resources/js/lib/shipping.ts.
+     *
+     *   1. Without a measured point nothing is promised: "Por cotizar". The distance is what
+     *      decides, and only the backend measures it.
+     *   2. Within `maxKm` (limit included, one decimal, like the rate tiers) and with the
+     *      products reaching the amount: free.
+     *   3. Otherwise the point's regular rate. It's `regularCost`, NOT `cost`: a quote that
+     *      came out free has `cost` 0, and the cart may have dropped below the amount since.
+     *      Without it (an old draft) a free quote can't be priced: "Por cotizar".
+     *
+     * The quote's own `free` is NOT trusted here: it was decided with the cart total at the
+     * moment of quoting, and the "+" and "−" of the cart move it without quoting again.
+     */
+    private static function resolveByDistance(?array $quote, float|int $products, array $freeShipping): array
+    {
+        $km = $quote['km'] ?? null;
+
+        if ($quote === null || $km === null) {
+            return ['state' => 'pending', 'cost' => 0];
+        }
+
+        if (self::withinFreeDistance($freeShipping, $km) && self::reachesThreshold($freeShipping, $products)) {
+            return ['state' => 'free', 'cost' => 0];
+        }
+
+        $cost = $quote['regularCost'] ?? ($quote['free'] ? null : $quote['cost']);
+
+        if ($cost === null) {
+            return ['state' => 'pending', 'cost' => 0];
+        }
+
+        return ['state' => 'quoted', 'cost' => $cost, 'km' => $km];
+    }
+
+    /**
+     * The rule's amount, for the data-* the scripts read it from: with `threshold` and
+     * `threshold_distance`, and 0 with the modes that have none.
+     */
+    public static function ruleThreshold(?array $freeShipping): float|int
+    {
+        $threshold = $freeShipping['threshold'] ?? null;
+
+        return in_array($freeShipping['mode'] ?? null, ['threshold', 'threshold_distance'], true)
+            && (is_int($threshold) || is_float($threshold)) && $threshold > 0
+            ? $threshold
+            : 0;
+    }
+
+    /** Whether the rule is free shipping by amount and distance. */
+    private static function byDistance(?array $freeShipping): bool
+    {
+        return ($freeShipping['mode'] ?? null) === 'threshold_distance';
+    }
+
+    /** Within the free-shipping kilometres: limit included, compared at one decimal. */
+    private static function withinFreeDistance(array $freeShipping, float|int $km): bool
+    {
+        $maxKm = $freeShipping['maxKm'] ?? null;
+
+        return (is_int($maxKm) || is_float($maxKm)) && $maxKm > 0 && round($km * 10) / 10 <= $maxKm;
+    }
+
+    private static function reachesThreshold(array $freeShipping, float|int $products): bool
+    {
+        $threshold = $freeShipping['threshold'] ?? null;
+
+        return (is_int($threshold) || is_float($threshold)) && $threshold > 0 && $products >= $threshold;
+    }
+
+    /**
+     * The amount the progress bar towards free shipping tracks, or 0 when there's no bar.
+     *
+     * With `threshold` it's the amount, always. With `threshold_distance` the bar only
+     * promises what the distance allows: it's shown while the point is unknown (with the
+     * condition written under it, see freeShippingCondition()) and when it's within the
+     * kilometres; a point farther away, or out of area, has no amount to reach.
+     */
+    public static function freeShippingTarget(?array $freeShipping, ?array $quote): float|int
+    {
+        $threshold = self::ruleThreshold($freeShipping);
+
+        if ($threshold <= 0) {
+            return 0;
+        }
+
+        if (! self::byDistance($freeShipping) || $quote === null || ($quote['serviceable'] && ($quote['km'] ?? null) === null)) {
+            return $threshold;
+        }
+
+        return $quote['serviceable'] && self::withinFreeDistance($freeShipping, $quote['km']) ? $threshold : 0;
+    }
+
+    /**
+     * Whether free shipping by distance still depends on a point nobody measured: no quote,
+     * or one without kilometres. Out of area isn't "to confirm": there's no bar there.
+     */
+    public static function distanceToConfirm(?array $freeShipping, ?array $quote): bool
+    {
+        return self::byDistance($freeShipping) && ($quote === null || ($quote['serviceable'] && ($quote['km'] ?? null) === null));
+    }
+
+    /**
+     * The CONDITION of free shipping by distance, without amounts: what goes under the
+     * cart's progress bar (whose label already says how much is left). Empty with any
+     * other mode, and out of area, where the area notice already speaks.
+     */
+    public static function freeShippingCondition(?array $freeShipping, ?array $quote): string
+    {
+        if (! self::byDistance($freeShipping) || ($quote !== null && ! $quote['serviceable'])) {
+            return '';
+        }
+
+        $limit = self::formatKm($freeShipping['maxKm'] ?? 0);
+        $km = $quote['km'] ?? null;
+
+        if ($km === null) {
+            return "El envio gratis aplica en entregas de hasta {$limit}. Lo confirmamos al indicar tu ubicacion.";
+        }
+
+        if (! self::withinFreeDistance($freeShipping, $km)) {
+            return self::beyondDistance($limit, $km);
+        }
+
+        return 'Tu entrega esta a '.self::formatKm($km)." (el envio gratis aplica hasta {$limit}).";
+    }
+
+    /**
+     * What /mamayaya/datos says about free shipping by distance once the location is
+     * shared, in one short line. Port of freeShippingNote() in resources/js/lib/shipping.ts.
+     *
+     * On mobile that screen has no summary with the shipping row, so this line is what
+     * says how the rule came out: free, how much is left, or that the distance is too
+     * far. The payment screens don't repeat it: their summary already says "Gratis" or
+     * the amount. Empty with any other mode, for pickup, out of area and while the point
+     * is unknown (nothing is promised before measuring).
+     */
+    public static function freeShippingNote(?array $freeShipping, ?array $quote, float|int $products, bool $pickup = false): string
+    {
+        $km = $quote['km'] ?? null;
+
+        if ($pickup || ! self::byDistance($freeShipping) || $quote === null || ! $quote['serviceable'] || $km === null) {
+            return '';
+        }
+
+        $limit = self::formatKm($freeShipping['maxKm'] ?? 0);
+
+        if (! self::withinFreeDistance($freeShipping, $km)) {
+            return 'Tu entrega esta a '.self::formatKm($km)." y el envio gratis aplica hasta {$limit}.";
+        }
+
+        if (self::reachesThreshold($freeShipping, $products)) {
+            return '¡Tu envio es gratis!';
+        }
+
+        return 'Te faltan '.Price::format(self::remainingForFreeShipping($products, $freeShipping['threshold'] ?? 0)).' para el envio gratis.';
+    }
+
+    private static function beyondDistance(string $limit, float|int $km): string
+    {
+        return "El envio gratis aplica en entregas de hasta {$limit}. Tu entrega esta a ".self::formatKm($km).', asi que el envio se cobra segun la distancia.';
     }
 
     /** How shipping is labelled in a summary. `none` has no label: its row isn't painted. */
@@ -135,10 +315,12 @@ final class Shipping
     }
 
     /** What the progress bar towards free shipping says. */
-    public static function freeShippingLabel(float|int $remaining): string
+    public static function freeShippingLabel(float|int $remaining, bool $toConfirm = false): string
     {
+        // By distance, with the point still unknown, reaching the amount isn't free shipping
+        // yet: it's said without promising it (the bar's condition explains the rest).
         if ($remaining <= 0) {
-            return "¡Ya tienes envio gratis! \u{1F389}";
+            return $toConfirm ? "¡Ya llegaste al monto del envio gratis! \u{1F389}" : "¡Ya tienes envio gratis! \u{1F389}";
         }
 
         return 'Estas a '.Price::format($remaining)." de obtener envio gratis \u{1F389}";

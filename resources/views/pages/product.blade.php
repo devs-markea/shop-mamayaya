@@ -62,6 +62,13 @@
                             @endif
                         </div>
 
+                        {{-- The combos the dish is in, before the customizations: they say what
+                             else to add, and that the discount only comes with the order. --}}
+                        @if ($comboOffers !== [])
+                            <hr class="product-detail__divider" />
+                            <x-combo-offers :offers="$comboOffers" />
+                        @endif
+
                         @foreach ($groups as $group)
                             <hr class="product-detail__divider" />
                             <x-option-group :group="$group" />

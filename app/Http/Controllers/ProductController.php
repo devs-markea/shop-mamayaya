@@ -90,6 +90,8 @@ class ProductController extends Controller
             // Only the label: the struck-through and final prices go PER VARIANT in the
             // selector, and the amount to pay is in the add button.
             'promo' => $product ? CatalogService::promotionView($product) : null,
+            // The combos it's in, explained: which dishes, how many and from what price.
+            'comboOffers' => $product ? CatalogService::comboOffers($product) : [],
             'unavailableNotice' => $product && ! $product['available']
                 ? (self::UNAVAILABLE_NOTICE[$product['unavailableReason'] ?? ''] ?? 'No se puede pedir ahora mismo.')
                 : null,

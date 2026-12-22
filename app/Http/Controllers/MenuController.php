@@ -8,6 +8,7 @@ use App\Services\Store\StoreContext;
 use App\Support\ErrorCodes;
 use App\Support\Price;
 use App\Support\Schedule;
+use App\Support\Shipping;
 use App\Support\Throttle;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\Request;
@@ -82,6 +83,11 @@ class MenuController extends Controller
         return match ($freeShipping['mode'] ?? null) {
             'always' => 'Envio gratis',
             'threshold' => ! empty($freeShipping['threshold']) ? 'Envio gratis desde '.Price::format($freeShipping['threshold']) : null,
+            // The distance is part of the promise: without it, the label promises free
+            // shipping to orders that will pay for it.
+            'threshold_distance' => ! empty($freeShipping['threshold']) && ! empty($freeShipping['maxKm'])
+                ? 'Envio gratis desde '.Price::format($freeShipping['threshold']).' (hasta '.Shipping::formatKm($freeShipping['maxKm']).')'
+                : null,
             default => null,
         };
     }

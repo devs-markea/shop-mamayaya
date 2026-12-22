@@ -29,18 +29,29 @@
                 method="post"
                 data-order-summary
                 data-threshold="{{ $threshold }}"
+                data-max-km="{{ $freeShipping['maxKm'] ?? '' }}"
                 data-free-shipping="{{ $freeShipping['mode'] ?? 'none' }}"
                 data-asset-base="{{ $assetBase }}"
             >
                 {{-- Container 1: the order. --}}
                 <div class="screen-body">
                     @if ($showProgress)
-                        <x-shipping-progress :remaining="$remaining" :progress="$progress" />
+                        <x-shipping-progress :remaining="$remaining" :progress="$progress" :note="$freeShippingCondition" :to-confirm="$freeShippingToConfirm" />
+                    @elseif ($freeShippingCondition !== '')
+                        {{-- Free shipping by distance with the point farther away: there's no
+                             amount to reach, so no bar, but it's said why shipping is charged. --}}
+                        <x-info-note>{{ $freeShippingCondition }}</x-info-note>
                     @endif
 
                     {{-- Raw HTML and not a component per line: App\Support\CartView, the twin of
                          the browser's renderLines(). The list is replaced whole on each change. --}}
                     <ul @class(['order-list', 'list-unstyled', 'd-none' => $lines === []]) data-order-list>{!! $linesHtml !!}</ul>
+
+                    {{-- The combos' mode notices, in one block: why a combo doesn't apply in this
+                         mode, with the button to switch it. What a combo is missing isn't said
+                         here (the cart doesn't offer combos). Same twins as the lines
+                         (CartView::renderComboHints and its TS port); hidden while empty. --}}
+                    <div class="combo-hints" data-combo-hints{{ $hintsHtml === '' ? ' hidden' : '' }}>{!! $hintsHtml !!}</div>
 
                     @if ($unreachable)
                         {{-- 'manual' and not 'auto': /api/cart counts against the SESSION's limit,

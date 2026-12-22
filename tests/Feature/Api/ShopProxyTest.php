@@ -94,4 +94,33 @@ class ShopProxyTest extends TestCase
             ->assertStatus(502)
             ->assertJsonPath('message', 'No pudimos contactar con la tienda.');
     }
+
+    /** The mode switch (resources/js/lib/cart-delivery.ts): the ERP recalculates the combos. */
+    #[Test]
+    public function el_cambio_de_modo_sube_al_carrito_de_la_sesion(): void
+    {
+        Http::fake(['erp.test/api/cart' => Http::response(['data' => ['id' => 'c1', 'deliveryType' => 'pickup']])]);
+
+        $this->withCredentials()->withUnencryptedCookie('sf_cart', self::TOKEN)
+            ->patchJson('/api/cart', ['deliveryType' => 'pickup'])
+            ->assertOk()
+            ->assertJsonPath('data.deliveryType', 'pickup');
+
+        Http::assertSent(fn (Request $request) => $request->method() === 'PATCH'
+            && str_ends_with($request->url(), '/api/cart')
+            && $request->hasHeader('X-Cart-Token', self::TOKEN)
+            && $request['deliveryType'] === 'pickup');
+    }
+
+    /** Without a cart there's nothing to recalculate: it doesn't open a session for it. */
+    #[Test]
+    public function sin_sesion_el_cambio_de_modo_no_abre_una(): void
+    {
+        Http::fake();
+
+        $response = $this->patchJson('/api/cart', ['deliveryType' => 'delivery'])->assertNoContent();
+
+        $this->assertNull($response->getCookie('sf_cart', decrypt: false));
+        Http::assertNothingSent();
+    }
 }

@@ -27,6 +27,7 @@
                 data-delivery-form
                 data-free-shipping="{{ $freeShipping['mode'] ?? 'none' }}"
                 data-threshold="{{ $threshold }}"
+                data-max-km="{{ $maxKm ?? '' }}"
                 data-products="{{ $total }}"
                 data-subtotal="{{ $cart['subtotal'] ?? 0 }}"
                 data-discount="{{ $cart['discountTotal'] ?? 0 }}"
@@ -59,6 +60,11 @@
                             {{-- Where the store delivers, when the shared point falls outside.
                                  Inside the address block on purpose: it goes away with it. --}}
                             <x-info-note :hidden="$areaNotice === ''" mark="data-area-notice" mark-text="data-area-notice-text">{{ $areaNotice }}</x-info-note>
+
+                            {{-- Free shipping by amount and distance, in one short line once the
+                                 point is measured: free, how much is left, or too far. Rewritten by
+                                 delivery-form.ts with each quote; empty (and hidden) otherwise. --}}
+                            <x-info-note :hidden="$freeNote === ''" mark="data-free-note" mark-text="data-free-note-text">{{ $freeNote }}</x-info-note>
 
                             <x-address-fields :required="$deliveryType !== 'pickup'" />
                         </div>

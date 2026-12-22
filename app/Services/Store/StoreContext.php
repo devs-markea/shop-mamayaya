@@ -41,7 +41,7 @@ class StoreContext
         return [
             'store' => $store,
             'schedule' => $schedule,
-            'cart' => $withCart ? $this->cart($request) : null,
+            'cart' => $withCart ? $this->cart($request, $draft['deliveryType']) : null,
             'draft' => $draft,
             // The mode chosen on the home page or on /mamayaya/datos.
             'deliveryType' => $draft['deliveryType'],
@@ -57,9 +57,10 @@ class StoreContext
     /**
      * The session's cart, or null. Only read when the session already has a token:
      * GET /api/cart creates one, and opening a cart per visit to read a zero that was
-     * already known helps nobody.
+     * already known helps nobody. Read in the draft's mode, which decides the combos
+     * (CartService::alignMode), so the chip says what the cart page will say.
      */
-    private function cart(Request $request): ?array
+    private function cart(Request $request, string $deliveryType): ?array
     {
         $token = $this->session->peek($request);
 
@@ -68,7 +69,7 @@ class StoreContext
         }
 
         try {
-            return $this->cart->get($token);
+            return $this->cart->forMode($token, $deliveryType);
         } catch (Throwable $e) {
             Log::error('[tienda] fallo GET /api/cart', ['path' => $request->path(), 'error' => $e->getMessage()]);
 
