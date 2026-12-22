@@ -27,6 +27,7 @@ Route::post('/cache/invalidate', CacheInvalidateController::class);
 
 Route::controller(ShopProxyController::class)->group(function () {
     Route::get('/cart', 'cart');
+    Route::patch('/cart', 'updateCart');
     Route::delete('/cart', 'clearCart');
     Route::post('/cart/items', 'addItem');
     Route::patch('/cart/items/{item}', 'updateItem');

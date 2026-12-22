@@ -111,7 +111,72 @@ export interface CartPromoGroupLine {
   total: number;
 }
 
-export type CartLine = CartItemLine | CartPromoGroupLine;
+/** Donde vale un combo: en las dos modalidades, solo a domicilio o solo para recoger. */
+export type ComboScope = 'all' | 'delivery' | 'pickup';
+
+/** Las unidades de UNA fila que entraron a un combo, con su parte del descuento. */
+export interface CartComboPart {
+  /** La fila de cart_items: la que edita la papelera del combo. */
+  itemId: string;
+  productId: string;
+  productSlug: string | null;
+  name: string;
+  image: { url: string; alt: string };
+  variantId: string | null;
+  variantName: string | null;
+  options: CartOption[];
+  /** Unidades de esa fila que entraron a ESTE combo. */
+  quantity: number;
+  /** Variante + personalizaciones, por unidad. */
+  unitPrice: number;
+  originalTotal: number;
+  /** Su parte del descuento del combo. Las personalizaciones nunca descuentan. */
+  discount: number;
+  total: number;
+}
+
+/**
+ * Un combo armado: "3 Tacos + 1 Refresco" con su descuento sobre el total. Lo arma
+ * el carrito al completarse —el comprador agrega los platillos por separado— y
+ * llega ya resuelto: aqui no se decide que unidades entran.
+ */
+export interface CartComboLine {
+  kind: 'combo';
+  combo: {
+    /** null si el combo se borro con el carrito abierto. */
+    id: string | null;
+    name: string;
+    /** "20%" · "−$30" · "Por $150". La palabra "Combo" la pone la tienda. */
+    label: string;
+    deliveryScope: ComboScope;
+    /** 1, 2… — un combo repetible sale una vez por repeticion. */
+    sequence: number;
+  };
+  parts: CartComboPart[];
+  originalTotal: number;
+  discount: number;
+  total: number;
+}
+
+export type CartLine = CartItemLine | CartPromoGroupLine | CartComboLine;
+
+/**
+ * "Agrega mas productos": lo que le falta a un combo, o por que no aplica en la
+ * modalidad del carrito. Lo calcula el ERP y el texto llega escrito.
+ */
+export interface ComboHint {
+  type: 'missing' | 'deliveryType';
+  combo: { id: string; name: string; label: string; deliveryScope: ComboScope };
+  message: string;
+  /** Vacio en 'deliveryType'. Trae tambien los opcionales, con `required: false`. */
+  missing: Array<{
+    productId: string;
+    productSlug: string | null;
+    name: string;
+    quantity: number;
+    required: boolean;
+  }>;
+}
 
 /** Lo que hace falta para pintar: la presentacion y la cantidad real de cada fila. */
 export interface CartLinesView {
@@ -300,8 +365,9 @@ function mediaHtml(
  * La insignia, junto al nombre. Sin el nombre de la promocion al lado: la
  * etiqueta ya dice lo que descuenta, y repetirlo en dorado debajo era decir dos
  * veces lo mismo en una linea de 70 de alto. El nombre sigue en el `title`.
+ * La linea de un combo usa la misma ("Combo · 20%"), con el nombre del combo.
  */
-function badgeHtml(promotion: CartPromotion): string {
+function badgeHtml(promotion: Pick<CartPromotion, 'name' | 'label'>): string {
   return `<span class="promo-badge order-item__badge" title="${escape(promotion.name)}">${iconHtml('tag', 'sm')}<span class="promo-badge__label">${escape(promotion.label)}</span></span>`;
 }
 
@@ -320,12 +386,14 @@ function itemLineHtml(
   line: CartItemLine,
   rowQuantity: number,
   resolveImage: (url: string) => string,
+  inCombo: boolean,
 ): string {
   const selection = describeSelection(line);
 
   // La fila aporta unidades a un grupo ademas de a esta linea. Sin decirlo, el
   // comprador ve una hamburguesa suelta a $120 y otras dos arriba en el grupo
-  // sin entender que son la misma configuracion.
+  // sin entender que son la misma configuracion. Lo mismo con un combo: el taco
+  // que sobro sale aqui, y los otros tres arriba, dentro del combo.
   const split = rowQuantity > line.quantity;
 
   // El aviso de promocion incompleta es lo que evita que un 2x1 a medias
@@ -344,7 +412,9 @@ function itemLineHtml(
 
   if (split) {
     notes.push({
-      text: 'Las demas unidades de esta configuracion ya estan en la promocion.',
+      text: inCombo
+        ? 'Las demás unidades ya están en el combo.'
+        : 'Las demas unidades de esta configuracion ya estan en la promocion.',
       muted: true,
     });
   }
@@ -495,8 +565,93 @@ function groupLineHtml(
 }
 
 /**
+ * "3× Taco · 1× Refresco": lo que lleva el combo, por platillo. Dos filas del
+ * mismo platillo —dos variantes— se cuentan juntas: el desglose de abajo ya las
+ * separa.
+ */
+function comboSummary(parts: CartComboPart[]): string {
+  const totals = new Map<string, { name: string; quantity: number }>();
+
+  for (const part of parts) {
+    const entry = totals.get(part.productId);
+
+    if (entry) entry.quantity += part.quantity;
+    else totals.set(part.productId, { name: part.name, quantity: part.quantity });
+  }
+
+  return Array.from(totals.values())
+    .map((entry) => `${entry.quantity}× ${entry.name}`)
+    .join(SEPARATOR);
+}
+
+/** Una parte del combo en el desglose: "3× Taco - Con queso", y lo que cuesta ya descontada. */
+function comboPartHtml(part: CartComboPart): string {
+  const title = `${part.quantity}× ${part.variantName ? `${part.name} - ${part.variantName}` : part.name}`;
+  const options = describeOptions(part.options);
+
+  return `<li class="promo-unit">
+  <span class="promo-unit__info">
+    <span class="promo-unit__label">${escape(title)}</span>
+    ${options ? `<span class="promo-unit__options">${escape(options)}</span>` : ''}
+  </span>
+  <span class="promo-unit__price">${formatPrice(part.total)}</span>
+</li>`;
+}
+
+/**
+ * Un combo armado. Sin contador, solo la papelera: un "+" no diria que agrega
+ * —cual de los platillos—, y el combo se hace mas grande agregando platillos
+ * desde el menu, como se armo.
+ *
+ * La papelera quita el combo entero: cada fila baja en las unidades que puso en
+ * ESTE combo. Lo lleva en `data-combo-parts` como `fila:cantidad-de-la-fila:unidades`,
+ * porque el PATCH recibe la cantidad que QUEDA en la fila, no cuantas quitar.
+ */
+function comboLineHtml(
+  line: CartComboLine,
+  context: {
+    rows: Map<string, { quantity: number; index: number }>;
+    resolveImage: (url: string) => string;
+  },
+): string {
+  const name = line.combo.name;
+  const parts = line.parts.map((part) => comboPartHtml(part)).join('');
+  const summary = comboSummary(line.parts);
+
+  const removal = line.parts
+    .map((part) => `${part.itemId}:${context.rows.get(part.itemId)?.quantity ?? part.quantity}:${part.quantity}`)
+    .join(' ');
+
+  return `<li class="order-item order-item--promo order-item--combo">
+  ${mediaHtml(line.parts[0]?.image, context.resolveImage)}
+  <div class="order-item__body">
+    <div class="order-item__head">
+      <div class="order-item__info">
+        <h2 class="order-item__title">${escape(name)}${badgeHtml({ name, label: `Combo · ${line.combo.label}` })}</h2>
+        ${summary ? `<p class="order-item__custom">${escape(summary)}</p>` : ''}
+      </div>
+      <span class="order-item__price">${formatPrice(line.total)}</span>
+    </div>
+
+    <details class="promo-group">
+      <summary class="promo-group__summary">Lo que incluye</summary>
+      <ul class="promo-group__units list-unstyled">${parts}</ul>
+    </details>
+
+    <div class="order-item__actions" data-combo-parts="${escape(removal)}">
+      <button class="order-item__remove btn-plain" type="button" aria-label="Quitar el combo ${escape(name)} del pedido" data-remove-combo>${iconHtml('trash', 'sm')}</button>
+      ${pricingHtml(line.originalTotal, line.total, line.discount)}
+    </div>
+  </div>
+</li>`;
+}
+
+/**
  * La lista completa. Se repinta entera en cada cambio porque al anadir o quitar
  * unidades los grupos se rehacen: no hay linea estable que actualizar.
+ *
+ * Se ramifica por `kind`, y un `kind` desconocido no se pinta: no es una linea
+ * normal —no trae `itemId`— y pintarla como tal deja controles que no editan nada.
  */
 export function renderLines(view: CartLinesView, resolveImage: (url: string) => string): string {
   // De cada fila hacen falta dos cosas: la cantidad real —la base del PATCH— y
@@ -505,11 +660,62 @@ export function renderLines(view: CartLinesView, resolveImage: (url: string) => 
     view.items.map((item, index) => [item.id, { quantity: item.quantity, index }]),
   );
 
+  // Las filas que pusieron unidades en algun combo: su linea suelta lo dice.
+  const inCombos = new Set(
+    view.lines.flatMap((line) => (line.kind === 'combo' ? line.parts.map((part) => part.itemId) : [])),
+  );
+
   return view.lines
-    .map((line) =>
-      line.kind === 'promoGroup'
-        ? groupLineHtml(line, { rows, resolveImage })
-        : itemLineHtml(line, rows.get(line.itemId)?.quantity ?? line.quantity, resolveImage),
+    .map((line) => {
+      switch (line.kind) {
+        case 'promoGroup':
+          return groupLineHtml(line, { rows, resolveImage });
+        case 'combo':
+          return comboLineHtml(line, { rows, resolveImage });
+        case 'item':
+          return itemLineHtml(
+            line,
+            rows.get(line.itemId)?.quantity ?? line.quantity,
+            resolveImage,
+            inCombos.has(line.itemId),
+          );
+        default:
+          return '';
+      }
+    })
+    .join('');
+}
+
+/**
+ * La accion de un aviso de modalidad: el combo estaria completo en la otra, asi que
+ * se cambia aqui mismo. Es reversible, y el carrito se vuelve a pintar con el total
+ * nuevo.
+ */
+function hintActionHtml(hint: ComboHint): string {
+  const pickup = hint.combo.deliveryScope === 'pickup';
+
+  return `<button class="combo-hint__action btn-plain" type="button" data-switch-delivery="${pickup ? 'pickup' : 'delivery'}">${pickup ? 'Pedir para recoger' : 'Pedir a domicilio'}</button>`;
+}
+
+/**
+ * Los avisos de MODALIDAD de los combos ("Taquiza es solo para recoger"), en un solo
+ * bloque y un renglon por aviso. El texto llega escrito del ERP: aqui solo se le
+ * antepone que combo es.
+ *
+ * Los de 'missing' ("Agrega 1× Taco…") no se pintan, por decision del usuario
+ * (2026-12-21): el carrito no ofrece combos. Lo que lleva cada combo ya lo dicen la
+ * tarjeta y la pagina del platillo, que es donde se eligen sus variantes y
+ * personalizaciones. La API los sigue mandando, y el agente los usa.
+ */
+export function renderComboHints(hints: ComboHint[]): string {
+  return hints
+    .filter((hint) => hint.type === 'deliveryType')
+    .map(
+      (hint) => `<div class="combo-hint">
+  ${iconHtml('info', 'sm')}
+  <p class="combo-hint__text"><strong>Combo ${escape(hint.combo.label)}</strong> · ${escape(hint.message)}</p>
+  ${hintActionHtml(hint)}
+</div>`,
     )
     .join('');
 }

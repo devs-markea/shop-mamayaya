@@ -42,6 +42,12 @@ export interface ShippingQuote {
    * hubiera medicion.
    */
   cost: number | null;
+  /**
+   * Lo que este punto paga SIN envio gratis (tramo + km extra). Con una cotizacion
+   * que salio gratis `cost` es 0, y esto es lo que se cobra si el carrito baja del
+   * monto, sin volver a cotizar. Null en borradores escritos antes de que existiera.
+   */
+  regularCost: number | null;
   /** Kilometros por carretera, para rotularlos junto al importe. */
   km: number | null;
   /**
@@ -107,6 +113,7 @@ export function parseQuote(value: unknown): ShippingQuote | null {
 
   return {
     cost: number(raw.cost),
+    regularCost: number(raw.regularCost),
     km: km === null ? null : Math.round(km * 10) / 10,
     lat: coordinate(raw.lat),
     lng: coordinate(raw.lng),
@@ -131,6 +138,7 @@ export interface ShippingQuoteResponse {
   quotable?: boolean;
   distanceKm?: number | null;
   cost?: number | null;
+  regularCost?: number | null;
   free?: boolean;
   message?: string | null;
 }
@@ -152,6 +160,7 @@ export function quoteFromResponse(
 
   return parseQuote({
     cost: data.cost,
+    regularCost: data.regularCost,
     km: data.distanceKm,
     lat: asked?.lat ?? null,
     lng: asked?.lng ?? null,
@@ -253,8 +262,31 @@ export function coordsFromMapsUrl(url: string | undefined | null): { lat: number
  * importar src/lib/store-config.ts, que es solo de servidor.
  */
 export interface FreeShippingRule {
-  mode: 'none' | 'always' | 'threshold';
+  /**
+   * `threshold_distance`: gratis desde el importe Y dentro de `maxKm` kilometros
+   * de ruta; si falla cualquiera de las dos, se cobra la tarifa por distancia.
+   */
+  mode: 'none' | 'always' | 'threshold' | 'threshold_distance';
   threshold: number | null;
+  /** Solo con `threshold_distance`: hasta cuantos km (incluidos) aplica. */
+  maxKm?: number | null;
+}
+
+/**
+ * La regla tal como la deja el servidor en el marcado (`data-free-shipping`,
+ * `data-threshold` y `data-max-km`). Un modo que no se conoce cuenta como
+ * `none`: no se promete lo que no se sabe leer.
+ */
+export function freeShippingRuleFrom(dataset: DOMStringMap): FreeShippingRule {
+  const amount = (value: string | undefined): number | null => {
+    const parsed = Number.parseFloat(value ?? '');
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  };
+
+  const modes: FreeShippingRule['mode'][] = ['always', 'threshold', 'threshold_distance'];
+  const mode = modes.find((candidate) => candidate === dataset.freeShipping) ?? 'none';
+
+  return { mode, threshold: amount(dataset.threshold), maxKm: amount(dataset.maxKm) };
 }
 
 /**
@@ -286,6 +318,9 @@ export type ShippingResult =
  *   4. Con importe, el importe.
  *   5. Sin el, "Por cotizar": es lo que la tienda decia antes de que hubiera
  *      medicion, y sigue siendo verdad cuando nadie comparte su ubicacion.
+ *
+ * Con `threshold_distance` el envio gratis es la regla PRINCIPAL y la tarifa la
+ * secundaria, y por eso tiene su propia rama (ver resolveByDistance()).
  */
 export function resolveShipping(options: {
   pickup: boolean;
@@ -303,6 +338,10 @@ export function resolveShipping(options: {
   // contradiria al aviso que esa misma pantalla acaba de dar.
   if (quote && !quote.serviceable) return { state: 'pending', cost: 0 };
 
+  if (freeShipping?.mode === 'threshold_distance') {
+    return resolveByDistance(quote, products, freeShipping);
+  }
+
   if (quote?.free) return { state: 'free', cost: 0 };
 
   if (freeShipping?.mode === 'always') return { state: 'free', cost: 0 };
@@ -319,6 +358,90 @@ export function resolveShipping(options: {
   if (quote?.cost === null || quote?.cost === undefined) return { state: 'pending', cost: 0 };
 
   return { state: 'quoted', cost: quote.cost, km: quote.km };
+}
+
+/**
+ * Envio gratis desde un importe Y dentro de una distancia.
+ *
+ *   1. Sin un punto medido no se promete nada: "Por cotizar". Lo que decide es la
+ *      distancia, y solo la mide el backend.
+ *   2. Dentro de `maxKm` (incluido, a un decimal, como los tramos) y con los
+ *      productos llegando al importe: gratis.
+ *   3. Si no, la tarifa normal del punto. Es `regularCost` y NO `cost`: una
+ *      cotizacion que salio gratis trae `cost` 0, y el carrito puede haber bajado
+ *      del importe desde entonces. Sin el (un borrador viejo) una cotizacion
+ *      gratis no se puede poner en precio: "Por cotizar".
+ *
+ * Aqui NO se cree el `free` de la cotizacion: se decidio con el total del
+ * carrito en el momento de cotizar, y el "+" y el "−" lo mueven sin volver a
+ * cotizar.
+ */
+function resolveByDistance(
+  quote: ShippingQuote | null,
+  products: number,
+  rule: FreeShippingRule,
+): ShippingResult {
+  if (!quote || quote.km === null) return { state: 'pending', cost: 0 };
+
+  if (withinFreeDistance(rule, quote.km) && reachesThreshold(rule, products)) {
+    return { state: 'free', cost: 0 };
+  }
+
+  const cost = quote.regularCost ?? (quote.free ? null : quote.cost);
+
+  if (cost === null) return { state: 'pending', cost: 0 };
+
+  return { state: 'quoted', cost, km: quote.km };
+}
+
+/** Dentro de los km del envio gratis: el limite incluido, comparado a un decimal. */
+function withinFreeDistance(rule: FreeShippingRule, km: number): boolean {
+  const maxKm = rule.maxKm ?? null;
+
+  return maxKm !== null && maxKm > 0 && Math.round(km * 10) / 10 <= maxKm;
+}
+
+function reachesThreshold(rule: FreeShippingRule, products: number): boolean {
+  return rule.threshold !== null && rule.threshold > 0 && products >= rule.threshold;
+}
+
+/**
+ * Lo que /mamayaya/datos dice del envio gratis por distancia al compartir la
+ * ubicacion, en una linea corta.
+ *
+ * En movil esa pantalla no tiene resumen con la fila del envio, asi que esta
+ * linea es la que dice como salio la regla: gratis, cuanto falta, o que la
+ * entrega queda lejos. Las pantallas de pago no la repiten: su resumen ya dice
+ * "Gratis" o el importe. Vacio con cualquier otro modo, al recoger, fuera de zona
+ * y mientras no se conoce el punto (antes de medir no se promete nada).
+ *
+ * Gemela de Shipping::freeShippingNote() (PHP): el servidor la pinta al cargar y
+ * el navegador la reescribe al llegar una cotizacion nueva.
+ */
+export function freeShippingNote(options: {
+  pickup: boolean;
+  quote: ShippingQuote | null;
+  products: number;
+  freeShipping?: FreeShippingRule | null;
+}): string {
+  const { pickup, quote, products, freeShipping } = options;
+  const km = quote?.km ?? null;
+
+  if (pickup || freeShipping?.mode !== 'threshold_distance' || !quote || !quote.serviceable || km === null) {
+    return '';
+  }
+
+  const limit = formatKm(freeShipping.maxKm ?? 0);
+
+  if (!withinFreeDistance(freeShipping, km)) {
+    return `Tu entrega esta a ${formatKm(km)} y el envio gratis aplica hasta ${limit}.`;
+  }
+
+  if (reachesThreshold(freeShipping, products)) {
+    return '¡Tu envio es gratis!';
+  }
+
+  return `Te faltan ${formatPrice(Math.max(0, (freeShipping.threshold ?? 0) - products))} para el envio gratis.`;
 }
 
 /**
@@ -368,8 +491,10 @@ export function shippingLabel(shipping: ShippingResult): string {
  * Misma razon que shippingLabel() para vivir aqui: la escriben el servidor al
  * pintar la barra y el navegador al repintarla con cada cambio de cantidad.
  */
-export function freeShippingLabel(remaining: number): string {
-  if (remaining <= 0) return '¡Ya tienes envio gratis! \u{1F389}';
+export function freeShippingLabel(remaining: number, toConfirm = false): string {
+  // Por distancia y sin el punto medido, llegar al monto aun no es envio gratis: se
+  // dice sin prometerlo (la condicion de la barra explica el resto).
+  if (remaining <= 0) return toConfirm ? '¡Ya llegaste al monto del envio gratis! \u{1F389}' : '¡Ya tienes envio gratis! \u{1F389}';
 
   return `Estas a ${formatPrice(remaining)} de obtener envio gratis \u{1F389}`;
 }

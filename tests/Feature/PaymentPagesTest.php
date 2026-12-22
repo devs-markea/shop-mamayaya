@@ -285,4 +285,28 @@ class PaymentPagesTest extends TestCase
         $this->assertMatchesRegularExpression('/<p class="info-note__text"\s*>Se recomienda preparar el monto exacto para facilitar la entrega\.<\/p>/', $content);
         $this->assertMatchesRegularExpression('/data-method="efectivo"\s+data-next="\/mamayaya\/recibido"\s+data-shipping="0"/', $content);
     }
+
+    /**
+     * Phase E of the combos (§3.7): the combo goes already applied, like the other
+     * promotions. Each line at the ERP's `lineTotal`, which carries its share of the combo,
+     * and no row of its own, which read as one more dish: 119 + 20 + 87.20 + 134.40 = 360.60.
+     */
+    #[Test]
+    public function el_detalle_lleva_el_combo_ya_aplicado(): void
+    {
+        $taco = ['productId' => '5', 'productSlug' => 'taco', 'name' => 'Taco', 'variantName' => null, 'options' => [], 'image' => ['url' => '', 'alt' => '']];
+        $cart = $this->comboCart(['items' => [
+            $this->cartItem(['id' => 't1', ...$taco, 'quantity' => 4, 'lineTotal' => 119]),
+            $this->cartItem(['id' => 's1', ...$taco, 'productId' => '7', 'name' => 'Refresco', 'quantity' => 1, 'lineTotal' => 20]),
+            $this->cartItem(['id' => 't2', ...$taco, 'variantName' => 'Con queso', 'quantity' => 2, 'lineTotal' => 87.2]),
+            $this->cartItem(['id' => 't3', ...$taco, 'quantity' => 4, 'lineTotal' => 134.4]),
+        ]]);
+
+        $this->visit('/mamayaya/pago/efectivo', cart: Http::response(['data' => $cart]), draft: ['deliveryType' => 'pickup', 'customer' => ['name' => 'Ana', 'phone' => '998 111 2233']])
+            ->assertOk()
+            ->assertSeeInOrder(['4× Taco', '$119.00', '1× Refresco', '$20.00', '2× Taco', '$87.20', '4× Taco', '$134.40'])
+            ->assertDontSee('order-detail__item--combo', false)
+            ->assertDontSee('Combo · 20%', false)
+            ->assertSee('<span class="order-detail__total-value">$360.60</span>', false);
+    }
 }

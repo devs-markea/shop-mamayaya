@@ -145,4 +145,67 @@ class ProductPageTest extends TestCase
     {
         $this->get('/mamayaya/confirmado?order=1')->assertRedirect('/mamayaya/recibido?order=1');
     }
+
+    /**
+     * Phase E of the combos (D36): a dish that's in combos says so with the «Combo» badge,
+     * the same one as a promotion, and lists them under its description.
+     */
+    #[Test]
+    public function el_platillo_en_combos_los_ensena_bajo_su_descripcion(): void
+    {
+        $this->fakeProduct(Http::response(['data' => $this->productDetail([
+            'promotion' => null,
+            'combos' => [
+                [
+                    'id' => '12', 'name' => 'Taquiza', 'label' => '20%', 'deliveryScope' => 'pickup', 'repeatable' => true,
+                    'discount' => ['kind' => 'percentage', 'value' => 20],
+                    'items' => [
+                        ['productId' => '1', 'productSlug' => 'tacos-al-pastor', 'name' => 'Tacos al pastor', 'image' => null, 'quantity' => 3, 'required' => true],
+                        ['productId' => '7', 'productSlug' => 'refresco', 'name' => 'Refresco & <limón>', 'image' => null, 'quantity' => 1, 'required' => true],
+                        ['productId' => '8', 'productSlug' => 'salsa-extra', 'name' => 'Salsa extra', 'image' => null, 'quantity' => 1, 'required' => false],
+                    ],
+                    'originalPrice' => 315, 'finalPrice' => 252, 'savings' => 63,
+                ],
+                [
+                    'id' => '13', 'name' => 'Pareja', 'label' => 'Por $150', 'deliveryScope' => 'all', 'repeatable' => false,
+                    'discount' => ['kind' => 'fixed_price', 'value' => 150],
+                    'items' => [
+                        ['productId' => '1', 'productSlug' => 'tacos-al-pastor', 'name' => 'Tacos al pastor', 'image' => null, 'quantity' => 2, 'required' => true],
+                    ],
+                    'originalPrice' => 180, 'finalPrice' => 150, 'savings' => 30,
+                ],
+            ],
+        ])]));
+
+        $response = $this->get('/mamayaya/tacos-al-pastor')->assertOk();
+
+        $response->assertSee('Arma un combo')
+            ->assertSee('Agrega los platillos por separado')
+            // The badge next to the name, the same as a promotion's, with the combos' names
+            // as its title. The combos' own labels use it too.
+            ->assertSee('<span class="promo-badge__label">Combo</span>', false)
+            ->assertSee('<span class="promo-badge__label">20%</span>', false)
+            ->assertSee('title="Taquiza · Pareja"', false)
+            ->assertSee('Solo para recoger')
+            // The page's own dish isn't linked; the others are, escaped.
+            ->assertDontSee('href="/mamayaya/tacos-al-pastor"', false)
+            ->assertSee('<a href="/mamayaya/refresco">Refresco &amp; &lt;limón&gt;</a>', false)
+            ->assertSee('<span class="combo-offer__optional">(opcional)</span>', false)
+            ->assertSee('<span class="combo-offer__price">$252.00</span>', false)
+            ->assertSee('<s class="price-was">$315.00</s>', false)
+            ->assertSee('Se aplica las veces que lo completes.')
+            ->assertSee('Se aplica una vez por pedido.')
+            ->assertSeeInOrder(['Taquiza', 'Pareja']);
+    }
+
+    #[Test]
+    public function sin_combos_no_hay_seccion(): void
+    {
+        $this->fakeProduct(Http::response(['data' => $this->productDetail()]));
+
+        $this->get('/mamayaya/tacos-al-pastor')
+            ->assertOk()
+            ->assertDontSee('Arma un combo')
+            ->assertDontSee('<span class="promo-badge__label">Combo</span>', false);
+    }
 }

@@ -1,8 +1,9 @@
-// Renders cart lines with the browser's renderLines() (resources/js/lib/cart-view.ts),
-// for tests/Feature/Support/CartViewParityTest.php: the server's PHP port must write the
+// Renders cart lines and combo hints with the browser's renderLines() and
+// renderComboHints() (resources/js/lib/cart-view.ts), for
+// tests/Feature/Support/CartViewParityTest.php: the server's PHP port must write the
 // same bytes.
 //
-// Reads [{cart, assetBase}, ...] as JSON on stdin and writes the list of HTML strings as
+// Reads [{cart, assetBase}, ...] as JSON on stdin and writes [{lines, hints}, ...] as
 // JSON on stdout. The TypeScript is loaded through Vite, the same way the build reads it.
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
@@ -21,8 +22,11 @@ const server = await createServer({
 });
 
 try {
-    const { renderLines, imageResolver } = await server.ssrLoadModule('/resources/js/lib/cart-view.ts');
-    const output = JSON.parse(input).map(({ cart, assetBase }) => renderLines(cart, imageResolver(assetBase)));
+    const { renderLines, renderComboHints, imageResolver } = await server.ssrLoadModule('/resources/js/lib/cart-view.ts');
+    const output = JSON.parse(input).map(({ cart, assetBase }) => ({
+        lines: renderLines(cart, imageResolver(assetBase)),
+        hints: renderComboHints(cart.comboHints ?? []),
+    }));
 
     process.stdout.write(JSON.stringify(output));
 } finally {

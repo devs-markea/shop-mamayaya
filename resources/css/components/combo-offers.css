@@ -1,0 +1,108 @@
+/* ---------------------------------------------------------------------------
+   Block: combo-offers — "Arma un combo" en la ficha del platillo.
+   ---------------------------------------------------------------------------
+   Los combos en los que entra el platillo, explicados: una tarjeta blanca por
+   combo con su nombre y su insignia de contorno, donde aplica, sus platillos y
+   el precio "desde". El encabezado y su nota siguen a .option-group, que es el
+   bloque que tiene al lado: la seccion se lee como una mas de la ficha.
+   --------------------------------------------------------------------------- */
+.combo-offers {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* La misma nota que .option-group__hint, pegada a su encabezado. */
+.combo-offers__hint {
+  margin: calc(16px * -1 + 4px) 0 0;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 16px;
+  color: var(--sf-muted);
+}
+
+.combo-offers__list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.combo-offer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  border: 1px solid var(--sf-border);
+  border-radius: 16px;
+  background-color: var(--sf-white);
+}
+
+.combo-offer__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* Envuelve en lugar de encoger, como .product-detail__heading: un nombre largo
+   y su insignia no caben juntos en un movil. */
+.combo-offer__name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 22px;
+  color: var(--sf-ink);
+}
+
+.combo-offer__items {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--sf-ink-soft);
+}
+.combo-offer__items a {
+  color: inherit;
+}
+
+.combo-offer__optional {
+  color: var(--sf-subtle);
+}
+
+.combo-offer__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 8px;
+}
+
+.combo-offer__prices {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.combo-offer__from {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--sf-muted);
+}
+
+.combo-offer__price {
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 22px;
+  color: var(--sf-accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.combo-offer__note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--sf-muted);
+}
