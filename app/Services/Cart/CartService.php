@@ -36,6 +36,53 @@ class CartService
     }
 
     /**
+     * The session's cart in the mode the buyer chose (the draft's): read, and aligned when
+     * the cart says otherwise.
+     *
+     * @throws ShopApiException when the read fails (the alignment never throws).
+     */
+    public function forMode(string $token, string $deliveryType): array
+    {
+        return $this->alignMode($this->get($token), $deliveryType, $token);
+    }
+
+    /**
+     * THE MODE DECIDES WHICH COMBOS FORM. The switch sends `PATCH /api/cart` when it's
+     * chosen (resources/js/lib/cart-delivery.ts), and this is the safety net for when that
+     * didn't happen: an old draft, a script that didn't run, a tab that slept past the
+     * draft's two hours. Every screen that paints the cart aligns it first, so what's shown
+     * is what the checkout will charge (it sends the draft's mode).
+     *
+     * Only when the cart knows its mode (`deliveryType`, phase C of the ERP): an ERP that
+     * doesn't send it has nothing to align. A failed alignment is logged and the cart is
+     * painted as it came: the checkout recalculates anyway and rejects if the total moves.
+     */
+    public function alignMode(array $cart, string $deliveryType, string $token): array
+    {
+        $current = $cart['deliveryType'] ?? null;
+
+        if (! is_string($current) || $current === $deliveryType || ! in_array($deliveryType, ['delivery', 'pickup'], true)) {
+            return $cart;
+        }
+
+        try {
+            return (array) $this->api->unwrap(
+                $this->api->fetch(
+                    'PATCH',
+                    '/api/cart',
+                    ['X-Cart-Token' => $token, 'Content-Type' => 'application/json'],
+                    json_encode(['deliveryType' => $deliveryType]),
+                ),
+                '/api/cart',
+            );
+        } catch (Throwable $e) {
+            Log::warning('[carrito] no se pudo fijar la modalidad del carrito', ['to' => $deliveryType, 'error' => $e->getMessage()]);
+
+            return $cart;
+        }
+    }
+
+    /**
      * The session's last shipping quote, or null. NEVER THROWS and makes no noise: a 404
      * (no quote, or the endpoint not published) means the same as "nothing quoted", and
      * the store paints "Por cotizar", a state it already knows. Port of

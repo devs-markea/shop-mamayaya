@@ -46,7 +46,8 @@ class CartController extends Controller
         $cartCode = null;
 
         try {
-            $cart = $this->cart->get($token);
+            // In the draft's mode: it decides which combos form (CartService::alignMode).
+            $cart = $this->cart->forMode($token, $draft['deliveryType']);
         } catch (Throwable $e) {
             $cartCode = ErrorCodes::fromException(ErrorCodes::CART, $e);
 
@@ -57,16 +58,25 @@ class CartController extends Controller
         $total = $cart['total'] ?? 0;
         $lines = $cart['lines'] ?? [];
 
-        // Free shipping is the business's: `threshold` paints the bar, `always` has nothing
-        // to advance, `none` promises nothing. The threshold and the mode travel in data-*
-        // so the script can resolve shipping again with each new total.
-        $freeShipping = $store['delivery']['freeShipping'] ?? null;
-        $threshold = ($freeShipping['mode'] ?? null) === 'threshold' ? ($freeShipping['threshold'] ?? 0) : 0;
-
         // The shipping of this draft: the draft's, or the one the API keeps for this
         // session if the cookie lost it. Without a shared location there's none, which is
         // the normal case here (the location is shared on /mamayaya/datos).
         $quote = $this->cart->quoteForDraft($draft, $token);
+
+        // Free shipping is the business's: `threshold` paints the bar, `always` has nothing
+        // to advance, `none` promises nothing. The rule (mode, amount and, by distance, its
+        // kilometres) travels in data-* so the script can resolve shipping again with each
+        // new total. The BAR follows its own amount (`$target`): by distance it's only
+        // painted while the point is unknown or within the kilometres, with the condition
+        // written under it.
+        $freeShipping = $store['delivery']['freeShipping'] ?? null;
+        $threshold = Shipping::ruleThreshold($freeShipping);
+        $target = Shipping::freeShippingTarget($freeShipping, $quote);
+
+        // To pick up there's no shipping: neither the bar nor its condition have anything to
+        // promise. The mode is chosen on the menu and on /mamayaya/datos; here only a combo
+        // notice can change it ("Pedir para recoger"), and the page reloads when it does.
+        $pickup = $draft['deliveryType'] === 'pickup';
 
         return view('pages.cart', [
             ...$context,
@@ -79,14 +89,21 @@ class CartController extends Controller
             'lines' => $lines,
             'assetBase' => $assetBase,
             'linesHtml' => $cart ? CartView::renderLines($cart, $assetBase) : '',
+            // "Add more products": what a combo is missing, or why it doesn't apply in this
+            // mode. Written by the ERP; repainted by the script after each change.
+            'hintsHtml' => $cart ? CartView::renderComboHints($cart['comboHints'] ?? []) : '',
             'freeShipping' => $freeShipping,
             'threshold' => $threshold,
             // With an empty cart there's no progress to show: a bar at zero in front of
             // nothing can only say false things.
-            'showProgress' => $threshold > 0 && $lines !== [],
-            'remaining' => Shipping::remainingForFreeShipping($total, $threshold),
-            'progress' => Shipping::progress($total, $threshold),
-            'shipping' => Shipping::resolve($draft['deliveryType'] === 'pickup', $quote, $total, $freeShipping),
+            'showProgress' => ! $pickup && $target > 0 && $lines !== [],
+            'remaining' => Shipping::remainingForFreeShipping($total, $target),
+            'progress' => Shipping::progress($total, $target),
+            // By distance: the condition under the bar, or on its own when the point is
+            // farther away (then there's no bar, and this says why).
+            'freeShippingCondition' => ! $pickup && $lines !== [] ? Shipping::freeShippingCondition($freeShipping, $quote) : '',
+            'freeShippingToConfirm' => Shipping::distanceToConfirm($freeShipping, $quote),
+            'shipping' => Shipping::resolve($pickup, $quote, $total, $freeShipping),
             'shift' => $context['schedule'] ? Schedule::shiftLabel($context['schedule']) : null,
         ]);
     }

@@ -15,11 +15,16 @@
 // Sin nada guardado —primera visita, o borrador caducado— queda 'delivery'. El
 // defecto no se repite aqui: es el de EMPTY_DRAFT, y hay uno solo.
 //
+// Desde los combos la eleccion viaja tambien al CARRITO (PATCH /api/cart): un combo
+// puede ser solo para recoger, y el carrito arma unicamente los que admiten su
+// modalidad. Ver src/lib/cart-delivery.ts.
+//
 // Los `value` de los radios son los del diseno ("domicilio" / "recoger") y el
 // contrato de la API habla de 'delivery' / 'pickup'. La traduccion esta aqui, una
 // vez, para que el marcado y los dos scripts no la escriban cada uno a su manera.
 // ---------------------------------------------------------------------------
 
+import { paintCartAmounts, pushDeliveryType, type CartAmounts } from './cart-delivery.ts';
 import { patchDraft, readDraft } from './checkout-draft.ts';
 import type { DeliveryType } from './checkout.ts';
 
@@ -57,6 +62,12 @@ export function checkedDeliveryType(scope: ParentNode): DeliveryType {
  * al reponer— para que la pantalla que dependa de el no tenga que escuchar por su
  * cuenta ni adivinar cuando ha cambiado.
  *
+ * Al ELEGIR, ademas, el modo se manda al carrito, y `onCart` recibe el carrito
+ * recalculado: elegir puede armar o deshacer un combo y mover los importes. El
+ * chip del pedido se repinta aqui; lo demas es de la pantalla. Al reponer no se
+ * manda nada: lo repuesto es lo que ya estaba guardado, y si el carrito quedo en
+ * otro modo lo alinea el servidor al pintar la siguiente pantalla.
+ *
  * Lo que se repone es el borrador y no el DOM, porque el DOM puede haber quedado
  * atras: otra pestana eligio distinto, o el borrador caduco —dura dos horas— y
  * entonces lo que ensena el switch ya no se va a guardar en ninguna parte. En ese
@@ -65,6 +76,7 @@ export function checkedDeliveryType(scope: ParentNode): DeliveryType {
 export function bindDeliverySwitch(
   scope: ParentNode,
   onSync?: (type: DeliveryType) => void,
+  onCart?: (cart: CartAmounts) => void,
 ): void {
   const radios = Array.from(
     scope.querySelectorAll<HTMLInputElement>(`input[name="${DELIVERY_FIELD}"]`),
@@ -88,6 +100,13 @@ export function bindDeliverySwitch(
 
       patchDraft({ deliveryType: type });
       onSync?.(type);
+
+      void pushDeliveryType(type).then((cart) => {
+        if (!cart) return;
+
+        paintCartAmounts(cart);
+        onCart?.(cart);
+      });
     });
   }
 

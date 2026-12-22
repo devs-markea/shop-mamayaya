@@ -56,6 +56,19 @@ class CartPageTest extends TestCase
         Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/api/cart') && $request->hasHeader('X-Cart-Token', self::TOKEN));
     }
 
+    /** To pick up there's no shipping, so no bar towards free shipping either. */
+    #[Test]
+    public function para_recoger_no_ensena_la_barra_del_envio_gratis(): void
+    {
+        $this->fakeCart(Http::response(['data' => $this->cart()]));
+
+        $this->visit(rawurlencode(json_encode(['deliveryType' => 'pickup'])))
+            ->assertOk()
+            ->assertSee('Pedido $575.00')
+            ->assertDontSee('data-shipping-progress', false)
+            ->assertDontSee('envio gratis');
+    }
+
     #[Test]
     public function la_primera_visita_abre_sesion_y_ofrece_volver_al_menu(): void
     {
@@ -128,5 +141,94 @@ class CartPageTest extends TestCase
             // 150 + 45: the shipping adds up in the card.
             ->assertSee('data-cart-total>$195.00', false)
             ->assertSee('Estas a $250.00 de obtener envio gratis');
+    }
+
+    /**
+     * Phase E of the combos: a formed combo is a line of its own (it used to break the
+     * page), and the hints go in their block under the lines.
+     */
+    #[Test]
+    public function pinta_el_combo_y_sus_avisos(): void
+    {
+        $this->fakeCart(Http::response(['data' => $this->comboCart()]));
+
+        $this->visit(rawurlencode(json_encode(['deliveryType' => 'pickup'])))
+            ->assertOk()
+            ->assertSee('order-item order-item--promo order-item--combo', false)
+            ->assertSee('Combo · 20%')
+            ->assertSee('3× Taco · 1× Refresco')
+            ->assertSee('data-combo-parts="t1:4:3 s1:1:1"', false)
+            ->assertSee('Las demás unidades ya están en el combo.')
+            // The mode notice, painted by the server: the block isn't hidden.
+            ->assertSee('<div class="combo-hints" data-combo-hints>', false)
+            ->assertSee('Pareja es solo a domicilio.')
+            ->assertSee('data-switch-delivery="delivery">Pedir a domicilio</button>', false)
+            // The cart doesn't offer combos: what one is missing isn't said here.
+            ->assertDontSee('para completar')
+            ->assertDontSee('Agregar Taco')
+            ->assertSee('Pedido $360.60');
+
+        // Cart and draft agree on the mode: nothing to align.
+        Http::assertNotSent(fn (Request $request) => $request->method() === 'PATCH');
+    }
+
+    #[Test]
+    public function sin_avisos_el_bloque_queda_oculto(): void
+    {
+        $this->fakeCart(Http::response(['data' => $this->cart()]));
+
+        $this->visit()
+            ->assertOk()
+            ->assertSee('<div class="combo-hints" data-combo-hints hidden></div>', false);
+    }
+
+    /** "Agrega 1× Taco…" alone isn't painted: the block stays hidden (2026-12-21). */
+    #[Test]
+    public function con_solo_avisos_de_lo_que_falta_el_bloque_queda_oculto(): void
+    {
+        $cart = $this->comboCart();
+        $cart['comboHints'] = array_values(array_filter($cart['comboHints'], fn (array $hint) => $hint['type'] === 'missing'));
+
+        $this->fakeCart(Http::response(['data' => $cart]));
+
+        $this->visit(rawurlencode(json_encode(['deliveryType' => 'pickup'])))
+            ->assertOk()
+            ->assertSee('<div class="combo-hints" data-combo-hints hidden></div>', false)
+            ->assertDontSee('para completar');
+    }
+
+    /**
+     * The mode decides which combos form: if the cart was left in another one (an old
+     * draft, a switch whose request didn't go out), the page aligns it before painting.
+     */
+    #[Test]
+    public function alinea_el_modo_del_carrito_con_el_del_borrador(): void
+    {
+        $this->fakeCart(fn (Request $request) => $request->method() === 'PATCH'
+            ? Http::response(['data' => $this->comboCart(['deliveryType' => 'delivery', 'lines' => [], 'comboHints' => [], 'total' => 409, 'discountTotal' => 0])])
+            : Http::response(['data' => $this->comboCart()]));
+
+        $this->visit(rawurlencode(json_encode(['deliveryType' => 'delivery'])))
+            ->assertOk()
+            ->assertSee('Pedido $409.00')
+            ->assertDontSee('order-item--combo', false);
+
+        Http::assertSent(fn (Request $request) => $request->method() === 'PATCH'
+            && str_ends_with($request->url(), '/api/cart')
+            && $request->hasHeader('X-Cart-Token', self::TOKEN)
+            && $request['deliveryType'] === 'delivery');
+    }
+
+    #[Test]
+    public function si_no_se_puede_alinear_pinta_el_carrito_que_habia(): void
+    {
+        $this->fakeCart(fn (Request $request) => $request->method() === 'PATCH'
+            ? Http::response('Bad Gateway', 502)
+            : Http::response(['data' => $this->comboCart()]));
+
+        $this->visit()
+            ->assertOk()
+            ->assertSee('order-item--combo', false)
+            ->assertSee('Pedido $360.60');
     }
 }

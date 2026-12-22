@@ -36,6 +36,24 @@ class ShopProxyController extends Controller
         return $this->forward($request, 'GET', '/api/cart');
     }
 
+    /**
+     * Fija la modalidad del carrito (`deliveryType`): a domicilio o para recoger. Decide que
+     * combos se arman, asi que responde el carrito entero recalculado.
+     *
+     * Sin sesion responde 204 y no abre una: el switch del menu lo toca quien todavia no ha
+     * pedido nada, y abrirle un carrito para guardar la modalidad de nada no sirve. La
+     * eleccion vive en el borrador, y la primera pantalla que lea el carrito la alinea
+     * (CartService::alignMode).
+     */
+    public function updateCart(Request $request): Response|JsonResponse
+    {
+        if ($this->session->peek($request) === null) {
+            return response()->noContent()->header('Cache-Control', 'no-store');
+        }
+
+        return $this->forward($request, 'PATCH', '/api/cart', withBody: true);
+    }
+
     /** Vacia el carrito. */
     public function clearCart(Request $request): Response|JsonResponse
     {

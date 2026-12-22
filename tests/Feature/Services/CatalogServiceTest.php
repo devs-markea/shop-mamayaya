@@ -86,4 +86,53 @@ class CatalogServiceTest extends TestCase
         $this->assertSame('Precio especial de $150.00', $partial['detailLabel']);
         $this->assertSame('Precio especial en 1 de 3 tamanos', $partial['note']);
     }
+
+    /**
+     * D36: «Combo» only when the dish has no promotion of its own. The ERP never sends both
+     * (D32), but if it did, the promotion that discounts on its own is the one shown.
+     */
+    #[Test]
+    public function la_insignia_combo_cede_ante_la_promocion_propia(): void
+    {
+        $combos = [['id' => '12', 'name' => 'Taquiza', 'label' => '20%', 'deliveryScope' => 'pickup'], ['id' => '13', 'name' => 'Pareja', 'label' => 'Por $150', 'deliveryScope' => 'all']];
+
+        $combo = CatalogService::promotionView(['basePrice' => 35, 'promotion' => null, 'combos' => $combos]);
+
+        $this->assertSame(['label' => 'Combo', 'detailLabel' => 'Combo', 'name' => 'Taquiza · Pareja', 'original' => null, 'price' => 35, 'savings' => 0, 'note' => null], $combo);
+        $this->assertNull(CatalogService::promotionView(['basePrice' => 35, 'promotion' => null, 'combos' => []]));
+
+        $own = CatalogService::promotionView([...$this->products()[0], 'combos' => $combos]);
+
+        $this->assertSame('20%', $own['label']);
+        $this->assertSame('Promo 20', $own['name']);
+    }
+
+    #[Test]
+    public function prepara_los_combos_de_la_ficha(): void
+    {
+        $offers = CatalogService::comboOffers(['slug' => 'taco', 'combos' => [
+            [
+                'name' => 'Taquiza', 'label' => '20%', 'deliveryScope' => 'delivery', 'repeatable' => true,
+                'items' => [
+                    ['productSlug' => 'taco', 'name' => 'Taco', 'quantity' => 3, 'required' => true],
+                    ['productSlug' => 'refresco', 'name' => 'Refresco', 'quantity' => 1, 'required' => false],
+                    ['productSlug' => null, 'name' => 'Salsa', 'quantity' => 1],
+                ],
+                'originalPrice' => 130, 'finalPrice' => 104,
+            ],
+            'no es un combo',
+        ]]);
+
+        $this->assertCount(1, $offers);
+        $this->assertSame('Solo a domicilio', $offers[0]['scope']);
+        $this->assertTrue($offers[0]['repeatable']);
+        // The page's own dish and a dish without a page aren't linked; a missing
+        // `required` counts as required.
+        $this->assertSame([
+            ['quantity' => 3, 'name' => 'Taco', 'href' => null, 'required' => true],
+            ['quantity' => 1, 'name' => 'Refresco', 'href' => '/mamayaya/refresco', 'required' => false],
+            ['quantity' => 1, 'name' => 'Salsa', 'href' => null, 'required' => true],
+        ], $offers[0]['items']);
+        $this->assertSame([], CatalogService::comboOffers(['slug' => 'taco']));
+    }
 }

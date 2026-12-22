@@ -22,6 +22,7 @@ import { paintCartSummary } from '../lib/cart-summary';
 import { shippingFromState } from '../lib/shipping';
 import { toPaymentMethod, type PaymentMethod } from '../lib/checkout';
 import { DELIVERY_SCREEN, confirmDraft, patchDraft } from '../lib/checkout-draft';
+import { keepNotice, takeNotice } from '../lib/checkout-notice';
 import { parseTipAmount } from '../lib/tips';
 
 // Metodos que confirman en su propia pantalla, y cual. El pedido se cierra alli:
@@ -89,6 +90,11 @@ if (form) {
 
   form.addEventListener('change', recalculate);
   recalculate();
+
+  // El aviso de un cierre rechazado porque el total cambio: la pantalla se recargo
+  // para pintarse con el carrito nuevo, y lo que paso se sigue diciendo aqui.
+  const notice = takeNotice();
+  if (notice) showError(notice);
 
   // --- El importe libre de "Otro" ----------------------------------------
   //
@@ -209,6 +215,16 @@ if (form) {
       // lo que sigue es dejar esta pantalla.
       if (outcome.incomplete) {
         window.location.assign(DELIVERY_SCREEN);
+        return;
+      }
+
+      // El total cambio al cerrar —la modalidad o una promocion que empezo o
+      // termino—, y el carrito ya quedo recalculado arriba. La pantalla se recarga
+      // para pintarse entera con el (productos, envio y total), con el aviso a la
+      // vista, y el comprador vuelve a pulsar con el importe nuevo delante.
+      if (outcome.cartChanged) {
+        keepNotice(outcome.message);
+        window.location.reload();
         return;
       }
 

@@ -297,7 +297,18 @@ export type CheckoutOutcome =
        * conexion— y se quedan escritos donde estan.
        */
       incomplete?: boolean;
+      /**
+       * El ERP recalculo el carrito al cerrar y el total ya no es el que se
+       * ensenaba: cambio la modalidad (`deliveryType`) o una promocion o un combo
+       * empezo o termino (`total`). El carrito quedo recalculado arriba, asi que
+       * quien lo reciba repinta la pantalla con el —recargandola— y deja el aviso a
+       * la vista: el comprador vuelve a pulsar con el total nuevo delante.
+       */
+      cartChanged?: boolean;
     };
+
+/** Las claves de `errors` con las que el checkout dice que el carrito cambio de total. */
+const CART_CHANGED_FIELDS = ['total', 'deliveryType'];
 
 const GENERIC_ERROR = 'No pudimos crear tu pedido. Intentalo de nuevo.';
 
@@ -405,11 +416,13 @@ export async function placeOrder(
     // El 429 va ANTES que readError: no es un error del pedido —los datos estaban bien— sino un
     // techo de ritmo, y su respuesta no trae `errors` que mostrar. Ver src/lib/throttle.ts.
     const throttled = throttleMessage(response);
+    const fields = Object.keys((body as { errors?: Record<string, unknown> } | null)?.errors ?? {});
 
     return {
       ok: false,
       message: withCode(throttled ?? readError(body, response.status), code),
       status: response.status,
+      cartChanged: response.status === 422 && fields.some((field) => CART_CHANGED_FIELDS.includes(field)),
     };
   }
 

@@ -115,4 +115,136 @@ trait FakesCarts
             'tipTotal' => 0,
         ], $overrides);
     }
+
+    /** One part of a `combo` line: the units of one row that went into the combo. */
+    protected function comboPart(array $overrides = []): array
+    {
+        return array_replace([
+            'itemId' => 't1',
+            'productId' => '5',
+            'productSlug' => 'taco',
+            'name' => 'Taco',
+            'image' => ['url' => 'https://erp.test/storage/taco.jpg', 'alt' => 'Taco'],
+            'variantId' => '50',
+            'variantName' => null,
+            'options' => [],
+            'quantity' => 3,
+            'unitPrice' => 35,
+            'originalTotal' => 105,
+            'discount' => 21,
+            'total' => 84,
+        ], $overrides);
+    }
+
+    protected function comboLine(array $overrides = []): array
+    {
+        return array_replace([
+            'kind' => 'combo',
+            'combo' => ['id' => '12', 'name' => 'Taquiza', 'label' => '20%', 'deliveryScope' => 'pickup', 'sequence' => 1],
+            'parts' => [
+                $this->comboPart(),
+                $this->comboPart([
+                    'itemId' => 's1', 'productId' => '7', 'productSlug' => 'refresco', 'name' => 'Refresco',
+                    'image' => ['url' => '/storage/refresco.jpg', 'alt' => 'Refresco'], 'variantId' => '70',
+                    'quantity' => 1, 'unitPrice' => 25, 'originalTotal' => 25, 'discount' => 5, 'total' => 20,
+                ]),
+            ],
+            'originalTotal' => 130,
+            'discount' => 26,
+            'total' => 104,
+        ], $overrides);
+    }
+
+    /** A `comboHints` entry. */
+    protected function comboHint(array $overrides = []): array
+    {
+        return array_replace([
+            'type' => 'missing',
+            'combo' => ['id' => '13', 'name' => 'Taco y torta', 'label' => '−$30', 'deliveryScope' => 'all'],
+            'message' => 'Agrega 1× Taco y 2× Torta para completar Taco y torta.',
+            'missing' => [
+                ['productId' => '5', 'productSlug' => 'taco', 'name' => 'Taco', 'quantity' => 1, 'required' => true],
+                ['productId' => '8', 'productSlug' => 'torta', 'name' => 'Torta', 'quantity' => 2, 'required' => true],
+            ],
+        ], $overrides);
+    }
+
+    /**
+     * Case E3 of the combo rules, for pickup: 4 tacos and a soda. The Taquiza takes three
+     * tacos and the soda; the fourth taco is left over at list price. Plus a second,
+     * repeated combo that mixes two variants of a dish with a customization, and a
+     * hint of each kind.
+     */
+    protected function comboCart(array $overrides = []): array
+    {
+        return array_replace([
+            'id' => 'cart-2',
+            'currency' => 'MXN',
+            'itemsCount' => 11,
+            'deliveryType' => 'pickup',
+            'items' => [
+                ['id' => 't1', 'quantity' => 4],
+                ['id' => 's1', 'quantity' => 1],
+                ['id' => 't2', 'quantity' => 2],
+                ['id' => 't3', 'quantity' => 4],
+            ],
+            'lines' => [
+                $this->comboLine(),
+                $this->comboLine([
+                    'combo' => ['id' => '12', 'name' => 'Taquiza <"Doble">', 'label' => 'Por $150', 'deliveryScope' => 'all', 'sequence' => 2],
+                    'parts' => [
+                        $this->comboPart([
+                            'itemId' => 't2', 'variantId' => '51', 'variantName' => 'Con queso', 'quantity' => 2,
+                            'image' => ['url' => '/images/placeholder-dish.svg', 'alt' => ''],
+                            'options' => [['optionId' => '31', 'label' => 'Extra queso', 'group' => 'Extras', 'price' => 10, 'quantity' => 1]],
+                            'unitPrice' => 52, 'originalTotal' => 104, 'discount' => 16.8, 'total' => 87.2,
+                        ]),
+                        $this->comboPart([
+                            'itemId' => 't3', 'quantity' => 1, 'originalTotal' => 35, 'discount' => 5.6, 'total' => 29.4,
+                        ]),
+                    ],
+                    'originalTotal' => 139,
+                    'discount' => 22.4,
+                    'total' => 116.6,
+                ]),
+                // The taco left over from the first row: list price, no promotion (D34).
+                $this->cartLine([
+                    'itemId' => 't1', 'productId' => '5', 'productSlug' => 'taco', 'name' => 'Taco',
+                    'image' => ['url' => 'https://erp.test/storage/taco.jpg', 'alt' => 'Taco'], 'variantName' => null, 'options' => [],
+                    'quantity' => 1, 'unitPrice' => 35, 'originalTotal' => 35, 'discount' => 0, 'total' => 35,
+                ]),
+                // The three tacos of the last row that no combo took.
+                $this->cartLine([
+                    'itemId' => 't3', 'productId' => '5', 'productSlug' => 'taco', 'name' => 'Taco',
+                    'image' => ['url' => 'https://erp.test/storage/taco.jpg', 'alt' => 'Taco'], 'variantName' => null, 'options' => [],
+                    'quantity' => 3, 'unitPrice' => 35, 'originalTotal' => 105, 'discount' => 0, 'total' => 105,
+                ]),
+                // A kind this store doesn't know: not painted.
+                ['kind' => 'bundle', 'name' => 'Algo nuevo'],
+            ],
+            'comboHints' => [
+                $this->comboHint(),
+                $this->comboHint([
+                    'type' => 'deliveryType',
+                    'combo' => ['id' => '14', 'name' => 'Pareja', 'label' => 'Por $150', 'deliveryScope' => 'delivery'],
+                    'message' => 'Pareja es solo a domicilio.',
+                    'missing' => [],
+                ]),
+                // Only an optional dish is missing, or the required one has no page: no button.
+                $this->comboHint([
+                    'combo' => ['id' => '15', 'name' => 'Desayuno & <café>', 'label' => '15%', 'deliveryScope' => 'all'],
+                    'message' => 'Agrega 1× Chilaquiles para completar Desayuno & <café>.',
+                    'missing' => [
+                        ['productId' => '9', 'productSlug' => null, 'name' => 'Chilaquiles', 'quantity' => 1, 'required' => true],
+                        ['productId' => '10', 'productSlug' => 'jugo', 'name' => 'Jugo', 'quantity' => 1, 'required' => false],
+                    ],
+                ]),
+            ],
+            'subtotal' => 409,
+            'discountTotal' => 48.4,
+            'total' => 360.6,
+            'shippingTotal' => 0,
+            'tipTotal' => 0,
+        ], $overrides);
+    }
 }

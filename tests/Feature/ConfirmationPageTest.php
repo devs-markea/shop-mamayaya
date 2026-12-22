@@ -219,4 +219,30 @@ class ConfirmationPageTest extends TestCase
     {
         $this->get('/mamayaya/confirmado?order=ord-1')->assertRedirect('/mamayaya/recibido?order=ord-1');
     }
+
+    /** Phase E of the combos (§3.7): the receipt, like the detail, carries the combo already applied. */
+    #[Test]
+    public function mercado_pago_lleva_el_combo_ya_aplicado(): void
+    {
+        $order = $this->storeOrder([
+            'paymentMethod' => 'mercado_pago',
+            'payment' => ['provider' => 'mercado_pago', 'status' => 'approved', 'redirectUrl' => null],
+            'items' => [
+                ['id' => 'i1', 'productId' => '5', 'quantity' => 4, 'name' => 'Taco', 'unitPrice' => 35, 'options' => [], 'lineTotal' => 119],
+                ['id' => 'i2', 'productId' => '7', 'quantity' => 1, 'name' => 'Refresco', 'unitPrice' => 25, 'options' => [], 'lineTotal' => 20],
+            ],
+            'combos' => [[
+                'id' => '12', 'name' => 'Taquiza', 'label' => '20%', 'deliveryScope' => 'pickup',
+                'parts' => [['itemId' => 'i1', 'quantity' => 3, 'discount' => 21], ['itemId' => 'i2', 'quantity' => 1, 'discount' => 5]],
+                'originalTotal' => 130, 'discount' => 26, 'total' => 104,
+            ]],
+        ]);
+
+        $this->visit(['id' => 'ord-1', 'method' => 'mercado_pago'], Http::response(['data' => $order]))
+            ->assertOk()
+            ->assertSee('<span class="order-receipt__price">$119.00</span>', false)
+            ->assertSee('<span class="order-receipt__price">$20.00</span>', false)
+            ->assertDontSee('order-receipt__item--combo', false)
+            ->assertDontSee('Combo · 20%', false);
+    }
 }

@@ -97,8 +97,11 @@ return [
     ],
 
     'delivery' => [
-        // Modos: 'none' (nunca), 'always' (siempre) o 'threshold' (a partir de un
-        // importe). Con 'threshold' hay que poner tambien el importe.
+        // Modos: 'none' (nunca), 'always' (siempre), 'threshold' (a partir de un
+        // importe) o 'threshold_distance' (a partir de un importe Y hasta una
+        // distancia: lo demas se cobra con la tarifa por distancia). Con 'threshold'
+        // hay que poner tambien el importe; con 'threshold_distance', el importe y
+        // 'maxKm' (km de ruta, el limite incluido).
         'freeShipping' => ['mode' => 'threshold', 'threshold' => 400],
         // Desde que se hace el pedido hasta que llega a la puerta, traslado incluido.
         'estimate' => '25-35 min',

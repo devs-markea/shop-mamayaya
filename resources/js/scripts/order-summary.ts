@@ -27,12 +27,16 @@ import { throttleMessage } from '../lib/throttle';
 import {
   cartChipLabel,
   imageResolver,
+  renderComboHints,
   renderLines,
   type CartLinesView,
+  type ComboHint,
 } from '../lib/cart-view';
+import { pushDeliveryType } from '../lib/cart-delivery';
 import { paintCartSummary } from '../lib/cart-summary';
 import { hasSharedLocation, patchDraft, readDraft } from '../lib/checkout-draft';
-import { freeShippingLabel, resolveShipping, type FreeShippingRule } from '../lib/shipping';
+import type { DeliveryType } from '../lib/checkout';
+import { freeShippingLabel, freeShippingRuleFrom, resolveShipping } from '../lib/shipping';
 
 // Los comentarios se guardan al salir del campo, no al enviar: "Continuar" es un
 // enlace y no hay submit donde recogerlos.
@@ -52,6 +56,8 @@ interface CartView extends CartLinesView {
   total: number;
   /** Suma de cantidades, no de lineas: la cifra del chip de la barra. */
   itemsCount: number;
+  /** Los avisos de los combos; aqui solo se pintan los de modalidad. Falta en un ERP anterior a los combos. */
+  comboHints?: ComboHint[];
 }
 
 const summary = document.querySelector<HTMLElement>('[data-order-summary]');
@@ -61,6 +67,7 @@ if (summary) {
   const resolveImage = imageResolver(summary.dataset.assetBase ?? '');
 
   const list = summary.querySelector<HTMLElement>('[data-order-list]');
+  const hints = summary.querySelector<HTMLElement>('[data-combo-hints]');
   const empty = summary.querySelector<HTMLElement>('[data-empty]');
   const errorSlot = summary.querySelector<HTMLElement>('[data-cart-error]');
   const totalOutput = document.querySelector<HTMLElement>('[data-order-total]');
@@ -82,16 +89,9 @@ if (summary) {
 
   // La regla del negocio, para volver a resolver el envio en cada cambio: cruzar
   // el umbral con un "+" convierte el importe en "Gratis" sin recargar. El modo lo
-  // pinta el servidor y el umbral es el mismo de la barra de avance.
-  const freeShipping: FreeShippingRule = {
-    mode:
-      summary.dataset.freeShipping === 'always'
-        ? 'always'
-        : summary.dataset.freeShipping === 'threshold'
-          ? 'threshold'
-          : 'none',
-    threshold: threshold || null,
-  };
+  // pinta el servidor y el umbral es el mismo de la barra de avance; con el envio
+  // gratis por distancia viajan tambien sus kilometros (`data-max-km`).
+  const freeShipping = freeShippingRuleFrom(summary.dataset);
 
   // El modo de entrega y la distancia medida no cambian en esta pantalla —se
   // eligen en el listado y en /mamayaya/datos—, asi que el borrador se lee una vez.
@@ -112,6 +112,14 @@ if (summary) {
   const render = (cart: CartView): void => {
     if (list) list.innerHTML = renderLines(cart, resolveImage);
 
+    // Un cambio puede completar un combo que no aplica en esta modalidad —y su aviso
+    // aparece— o deshacerlo —y se va—.
+    if (hints) {
+      const html = renderComboHints(cart.comboHints ?? []);
+      hints.innerHTML = html;
+      hints.hidden = html === '';
+    }
+
     if (totalOutput) totalOutput.textContent = `Pedido ${formatPrice(cart.total)}`;
 
     if (threshold > 0 && progressEl && progressBar) {
@@ -123,7 +131,7 @@ if (summary) {
     // Solo cambia el texto: el dorado del label no depende del estado. La copia es
     // la misma que pinto el servidor (src/lib/shipping.ts).
     if (progressLabel) {
-      progressLabel.textContent = freeShippingLabel(Math.max(0, threshold - cart.total));
+      progressLabel.textContent = freeShippingLabel(Math.max(0, threshold - cart.total), progressLabel.hasAttribute('data-to-confirm'));
     }
 
     // Un cambio de cantidad puede estrenar o deshacer un descuento —cerrar un
@@ -164,19 +172,13 @@ if (summary) {
   };
 
   /**
-   * Lanza la operacion y repinta con la respuesta.
-   *
-   * La lista entera queda bloqueada mientras tanto, no solo la linea pulsada:
-   * dos pulsaciones seguidas mandarian dos cantidades calculadas sobre el mismo
-   * valor de partida, y ademas la respuesta puede cambiar cualquier otra linea
-   * del mismo platillo.
+   * Una peticion al carrito: el carrito que devuelve, o el aviso que hay que
+   * ensenar. No pinta nada; eso lo decide quien la lanza.
    */
-  const mutate = async (path: string, init: RequestInit): Promise<void> => {
-    if (list?.hasAttribute('data-busy')) return;
-
-    setError(null);
-    list?.setAttribute('data-busy', '');
-
+  const send = async (
+    path: string,
+    init: RequestInit,
+  ): Promise<{ cart: CartView } | { error: string }> => {
     try {
       const response = await fetch(path, {
         ...init,
@@ -189,45 +191,138 @@ if (summary) {
       if (!response.ok || !body?.data) {
         // El techo de ritmo tiene su propio texto: dice cuanto falta, y `message` de la API
         // no se muestra tal cual por la regla de siempre. Ver src/lib/throttle.ts.
-        setError(
-          withCode(
+        return {
+          error: withCode(
             throttleMessage(response) ?? body?.message ?? 'No pudimos actualizar tu pedido.',
             statusCode(ERROR_AREAS.cart, response.status),
           ),
-        );
-        return;
+        };
       }
 
-      // El pedido se quedo vacio: recargar deja coherentes tambien la barra de
-      // accion y el aviso, que los pinta el servidor.
-      if (body.data.lines.length === 0) {
-        window.location.reload();
-        return;
-      }
-
-      render(body.data);
+      return { cart: body.data };
     } catch {
-      setError('No pudimos actualizar tu pedido. Revisa tu conexion.');
-    } finally {
-      list?.removeAttribute('data-busy');
+      return { error: 'No pudimos actualizar tu pedido. Revisa tu conexion.' };
     }
   };
 
   const lineEndpoint = (itemId: string) => `/api/cart/items/${encodeURIComponent(itemId)}`;
 
+  /** La peticion que deja la fila en `quantity`. Con 0, la API la elimina. */
+  const quantityRequest = (itemId: string, quantity: number): [string, RequestInit] =>
+    quantity <= 0
+      ? [lineEndpoint(itemId), { method: 'DELETE' }]
+      : [
+          lineEndpoint(itemId),
+          {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ quantity }),
+          },
+        ];
+
+  /**
+   * Lanza las peticiones, una detras de otra, y repinta con la ultima respuesta.
+   *
+   * La lista entera queda bloqueada mientras tanto, no solo la linea pulsada:
+   * dos pulsaciones seguidas mandarian dos cantidades calculadas sobre el mismo
+   * valor de partida, y ademas la respuesta puede cambiar cualquier otra linea
+   * del mismo platillo.
+   *
+   * Casi siempre es una. Son varias al quitar un combo, que baja cada fila que lo
+   * forma: si una falla se para ahi, se pinta lo que si se hizo y se dice que no.
+   */
+  const mutate = async (requests: Array<[string, RequestInit]>): Promise<void> => {
+    if (list?.hasAttribute('data-busy')) return;
+
+    setError(null);
+    list?.setAttribute('data-busy', '');
+
+    let last: CartView | null = null;
+
+    try {
+      for (const [path, init] of requests) {
+        const outcome = await send(path, init);
+
+        if ('error' in outcome) {
+          setError(outcome.error);
+          break;
+        }
+
+        last = outcome.cart;
+      }
+
+      if (!last) return;
+
+      // El pedido se quedo vacio: recargar deja coherentes tambien la barra de
+      // accion y el aviso, que los pinta el servidor.
+      if (last.lines.length === 0) {
+        window.location.reload();
+        return;
+      }
+
+      render(last);
+    } finally {
+      list?.removeAttribute('data-busy');
+    }
+  };
+
   /** Manda la cantidad nueva de la fila. Con 0, la API la elimina. */
   const setQuantity = (itemId: string, quantity: number): Promise<void> =>
-    quantity <= 0
-      ? mutate(lineEndpoint(itemId), { method: 'DELETE' })
-      : mutate(lineEndpoint(itemId), {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ quantity }),
-        });
+    mutate([quantityRequest(itemId, quantity)]);
+
+  /**
+   * Quita un combo: cada fila baja en las unidades que puso en ESE combo. Lo
+   * dice `data-combo-parts`, como `fila:cantidad-de-la-fila:unidades`, porque el
+   * PATCH recibe lo que QUEDA en la fila.
+   */
+  const removeCombo = (spec: string): Promise<void> => {
+    const requests = spec
+      .split(' ')
+      .map((entry) => entry.split(':'))
+      .filter((parts) => parts.length === 3)
+      .map(([itemId, row, units]) =>
+        quantityRequest(itemId, (Number.parseInt(row, 10) || 0) - (Number.parseInt(units, 10) || 0)),
+      );
+
+    return requests.length > 0 ? mutate(requests) : Promise.resolve();
+  };
+
+  /**
+   * "Pedir para recoger" de un aviso: el combo estaria completo en la otra
+   * modalidad. Se cambia sin preguntar —es reversible— en el borrador y en el
+   * carrito, y la pagina se recarga: la modalidad cambia tambien el envio, su
+   * barra y la tarjeta, que pinta el servidor.
+   */
+  const switchDelivery = async (value: string): Promise<void> => {
+    if (list?.hasAttribute('data-busy')) return;
+
+    // Lo que no sea 'pickup' es a domicilio, como en el switch.
+    const type: DeliveryType = value === 'pickup' ? 'pickup' : 'delivery';
+
+    setError(null);
+    list?.setAttribute('data-busy', '');
+
+    patchDraft({ deliveryType: type });
+    await pushDeliveryType(type);
+
+    window.location.reload();
+  };
 
   summary.addEventListener('click', (event) => {
     const target = event.target;
     if (!(target instanceof Element)) return;
+
+    const combo = target.closest<HTMLElement>('[data-combo-parts]');
+    if (combo && target.closest('[data-remove-combo]')) {
+      void removeCombo(combo.dataset.comboParts ?? '');
+      return;
+    }
+
+    const switcher = target.closest<HTMLElement>('[data-switch-delivery]');
+    if (switcher) {
+      void switchDelivery(switcher.dataset.switchDelivery ?? '');
+      return;
+    }
 
     // Los controles cuelgan de la FILA, que es lo que el PATCH sabe cambiar.
     // En un grupo de "compra y lleva" hay un solo control y la fila que lleva

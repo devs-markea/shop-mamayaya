@@ -44,7 +44,8 @@ class DeliveryController extends Controller
         $cart = null;
 
         try {
-            $cart = $this->cart->get($token);
+            // In the draft's mode: it decides which combos form (CartService::alignMode).
+            $cart = $this->cart->forMode($token, $draft['deliveryType']);
         } catch (Throwable $e) {
             Log::error('[datos] fallo GET /api/cart', ['error' => $e->getMessage()]);
         }
@@ -68,7 +69,11 @@ class DeliveryController extends Controller
             'cart' => $cart,
             'total' => $total,
             'freeShipping' => $freeShipping,
-            'threshold' => ($freeShipping['mode'] ?? null) === 'threshold' ? ($freeShipping['threshold'] ?? 0) : 0,
+            'threshold' => Shipping::ruleThreshold($freeShipping),
+            'maxKm' => $freeShipping['maxKm'] ?? null,
+            // Free shipping by distance, explained: what's said with what's known on
+            // entering; delivery-form.ts rewrites it when a new quote arrives.
+            'freeNote' => Shipping::freeShippingNote($freeShipping, $quote, $total, $draft['deliveryType'] === 'pickup'),
             // Resolved with what's known on entering; delivery-form.ts resolves it again
             // when the location is shared or the switch moves.
             'shipping' => Shipping::resolve($draft['deliveryType'] === 'pickup', $quote, $total, $freeShipping),

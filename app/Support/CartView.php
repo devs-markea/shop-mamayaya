@@ -39,10 +39,70 @@ final class CartView
         $host = rtrim($assetBase, '/');
         $resolve = fn (string $url) => str_starts_with($url, '/') ? $host.$url : $url;
 
-        return implode('', array_map(fn (array $line) => ($line['kind'] ?? null) === 'promoGroup'
-            ? self::groupLineHtml($line, $rows, $resolve)
-            : self::itemLineHtml($line, $rows[(string) $line['itemId']]['quantity'] ?? $line['quantity'], $resolve),
-            $cart['lines'] ?? []));
+        // The rows that gave units to some combo: their loose line says so.
+        $inCombos = [];
+
+        foreach ($cart['lines'] ?? [] as $line) {
+            if (($line['kind'] ?? null) === 'combo') {
+                foreach ($line['parts'] as $part) {
+                    $inCombos[(string) $part['itemId']] = true;
+                }
+            }
+        }
+
+        // An unknown `kind` isn't painted: it isn't a plain line (it has no `itemId`).
+        return implode('', array_map(fn (array $line) => match ($line['kind'] ?? null) {
+            'promoGroup' => self::groupLineHtml($line, $rows, $resolve),
+            'combo' => self::comboLineHtml($line, $rows, $resolve),
+            'item' => self::itemLineHtml(
+                $line,
+                $rows[(string) $line['itemId']]['quantity'] ?? $line['quantity'],
+                $resolve,
+                isset($inCombos[(string) $line['itemId']]),
+            ),
+            default => '',
+        }, $cart['lines'] ?? []));
+    }
+
+    /**
+     * The combos' MODE notices ("Taquiza es solo para recoger"), one row each in a
+     * single block. The text comes written by the ERP. PHP port of renderComboHints()
+     * in cart-view.ts.
+     *
+     * The 'missing' ones ("Agrega 1× Taco…") aren't painted, by the user's decision
+     * (2026-12-21): the cart doesn't offer combos. What each combo takes is already on
+     * the card and the dish page, which is where its variants and customizations are
+     * chosen. The API still sends them, and the AI agent uses them.
+     *
+     * @param  list<array>  $hints  `comboHints` of GET /api/cart.
+     */
+    public static function renderComboHints(array $hints): string
+    {
+        $hints = array_filter($hints, fn (array $hint) => ($hint['type'] ?? null) === 'deliveryType');
+
+        return implode('', array_map(function (array $hint) {
+            $info = Icons::html('info', 'sm');
+            $label = Js::escapeHtml((string) $hint['combo']['label']);
+            $message = Js::escapeHtml((string) $hint['message']);
+            $action = self::hintActionHtml($hint);
+
+            return <<<HTML
+            <div class="combo-hint">
+              {$info}
+              <p class="combo-hint__text"><strong>Combo {$label}</strong> · {$message}</p>
+              {$action}
+            </div>
+            HTML;
+        }, $hints));
+    }
+
+    /** A mode notice's action: the combo would form in the other mode, so switch it right here. */
+    private static function hintActionHtml(array $hint): string
+    {
+        $pickup = ($hint['combo']['deliveryScope'] ?? null) === 'pickup';
+
+        return '<button class="combo-hint__action btn-plain" type="button" data-switch-delivery="'.($pickup ? 'pickup' : 'delivery').'">'
+            .($pickup ? 'Pedir para recoger' : 'Pedir a domicilio').'</button>';
     }
 
     /** "Grande · Guacamole x2": what tells two lines of the same dish apart. */
@@ -141,7 +201,12 @@ final class CartView
         HTML;
     }
 
-    /** The badge next to the name; the promotion's name goes in the title. */
+    /**
+     * The badge next to the name; the promotion's name goes in the title. A combo line uses
+     * the same one ("Combo · 20%"), with the combo's name.
+     *
+     * @param  array{name: string, label: string}  $promotion
+     */
     private static function badgeHtml(array $promotion): string
     {
         return '<span class="promo-badge order-item__badge" title="'.Js::escapeHtml((string) $promotion['name']).'">'
@@ -160,11 +225,11 @@ final class CartView
             .'</s><span class="order-item__pricing-final">'.Price::format($total).'</span></span>';
     }
 
-    private static function itemLineHtml(array $line, int|float $rowQuantity, callable $resolve): string
+    private static function itemLineHtml(array $line, int|float $rowQuantity, callable $resolve, bool $inCombo): string
     {
         $selection = self::describeSelection($line);
 
-        // The row gives units to a group besides this line.
+        // The row gives units to a group or a combo besides this line.
         $split = $rowQuantity > $line['quantity'];
         $hint = $line['promoHint'] ?? null;
 
@@ -175,7 +240,10 @@ final class CartView
         }
 
         if ($split) {
-            $notes[] = ['text' => 'Las demas unidades de esta configuracion ya estan en la promocion.', 'muted' => true];
+            $notes[] = [
+                'text' => $inCombo ? 'Las demás unidades ya están en el combo.' : 'Las demas unidades de esta configuracion ya estan en la promocion.',
+                'muted' => true,
+            ];
         }
 
         $media = self::mediaHtml($line['image'] ?? null, $resolve);
@@ -309,6 +377,98 @@ final class CartView
             </details>
 
             {$controls}
+          </div>
+        </li>
+        HTML;
+    }
+
+    /**
+     * "3× Taco · 1× Refresco": per dish, so two rows (two variants) of a dish add up.
+     */
+    private static function comboSummary(array $parts): string
+    {
+        $totals = [];
+
+        foreach ($parts as $part) {
+            $key = (string) $part['productId'];
+
+            if (isset($totals[$key])) {
+                $totals[$key]['quantity'] += $part['quantity'];
+            } else {
+                $totals[$key] = ['name' => (string) $part['name'], 'quantity' => $part['quantity']];
+            }
+        }
+
+        return implode(self::SEPARATOR, array_map(fn (array $entry) => "{$entry['quantity']}× {$entry['name']}", $totals));
+    }
+
+    /** A combo part in the breakdown: "3× Taco - Con queso" and its discounted amount. */
+    private static function comboPartHtml(array $part): string
+    {
+        $name = ! empty($part['variantName']) ? "{$part['name']} - {$part['variantName']}" : (string) $part['name'];
+        $title = Js::escapeHtml("{$part['quantity']}× {$name}");
+        $options = self::describeOptions($part['options'] ?? []);
+        $optionsHtml = $options !== '' ? '<span class="promo-unit__options">'.Js::escapeHtml($options).'</span>' : '';
+        $price = Price::format($part['total']);
+
+        return <<<HTML
+        <li class="promo-unit">
+          <span class="promo-unit__info">
+            <span class="promo-unit__label">{$title}</span>
+            {$optionsHtml}
+          </span>
+          <span class="promo-unit__price">{$price}</span>
+        </li>
+        HTML;
+    }
+
+    /**
+     * A formed combo. No counter, only the trash, which removes the combo whole: each row
+     * goes down by the units it put in THIS combo (`row:row-quantity:units` in
+     * `data-combo-parts`, since PATCH takes what's LEFT in the row).
+     */
+    private static function comboLineHtml(array $line, array $rows, callable $resolve): string
+    {
+        $parts = $line['parts'] ?? [];
+        $name = (string) $line['combo']['name'];
+        $escapedName = Js::escapeHtml($name);
+
+        $partsHtml = implode('', array_map(fn (array $part) => self::comboPartHtml($part), $parts));
+        $summary = self::comboSummary($parts);
+        $custom = $summary !== '' ? '<p class="order-item__custom">'.Js::escapeHtml($summary).'</p>' : '';
+
+        $removal = Js::escapeHtml(implode(' ', array_map(
+            fn (array $part) => $part['itemId'].':'.($rows[(string) $part['itemId']]['quantity'] ?? $part['quantity']).':'.$part['quantity'],
+            $parts,
+        )));
+
+        $media = self::mediaHtml($parts[0]['image'] ?? null, $resolve);
+        $badge = self::badgeHtml(['name' => $name, 'label' => "Combo · {$line['combo']['label']}"]);
+        $price = Price::format($line['total']);
+        $trash = Icons::html('trash', 'sm');
+        $pricing = self::pricingHtml($line['originalTotal'], $line['total'], $line['discount']);
+
+        return <<<HTML
+        <li class="order-item order-item--promo order-item--combo">
+          {$media}
+          <div class="order-item__body">
+            <div class="order-item__head">
+              <div class="order-item__info">
+                <h2 class="order-item__title">{$escapedName}{$badge}</h2>
+                {$custom}
+              </div>
+              <span class="order-item__price">{$price}</span>
+            </div>
+
+            <details class="promo-group">
+              <summary class="promo-group__summary">Lo que incluye</summary>
+              <ul class="promo-group__units list-unstyled">{$partsHtml}</ul>
+            </details>
+
+            <div class="order-item__actions" data-combo-parts="{$removal}">
+              <button class="order-item__remove btn-plain" type="button" aria-label="Quitar el combo {$escapedName} del pedido" data-remove-combo>{$trash}</button>
+              {$pricing}
+            </div>
           </div>
         </li>
         HTML;

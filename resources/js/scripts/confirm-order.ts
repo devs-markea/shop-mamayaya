@@ -16,6 +16,7 @@
 
 import { PAYMENT_LABEL, type PaymentMethod } from '../lib/checkout';
 import { DELIVERY_SCREEN, confirmDraft } from '../lib/checkout-draft';
+import { keepNotice, takeNotice } from '../lib/checkout-notice';
 
 const form = document.querySelector<HTMLFormElement>('[data-confirm-form]');
 const method = form?.dataset.method as PaymentMethod | undefined;
@@ -41,6 +42,10 @@ if (form && method && method in PAYMENT_LABEL) {
     error.hidden = !message;
   };
 
+  // El aviso de un cierre rechazado porque el total cambio (ver abajo).
+  const notice = takeNotice();
+  if (notice) showError(notice);
+
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
 
@@ -60,6 +65,15 @@ if (form && method && method in PAYMENT_LABEL) {
       // sigue es salir de la pantalla.
       if (outcome.incomplete) {
         window.location.assign(DELIVERY_SCREEN);
+        return;
+      }
+
+      // El total cambio al cerrar —la modalidad o una promocion que empezo o
+      // termino—: el carrito ya quedo recalculado, y la pantalla se recarga para
+      // pintar el detalle y el importe nuevos, con el aviso a la vista.
+      if (outcome.cartChanged) {
+        keepNotice(outcome.message);
+        window.location.reload();
         return;
       }
 
