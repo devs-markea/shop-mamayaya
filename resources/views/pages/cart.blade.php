@@ -47,9 +47,9 @@
                          the browser's renderLines(). The list is replaced whole on each change. --}}
                     <ul @class(['order-list', 'list-unstyled', 'd-none' => $lines === []]) data-order-list>{!! $linesHtml !!}</ul>
 
-                    {{-- The combos' mode notices, in one block: why a combo doesn't apply in this
-                         mode, with the button to switch it. What a combo is missing isn't said
-                         here (the cart doesn't offer combos). Same twins as the lines
+                    {{-- The combos' notices, in one block: why a combo doesn't apply in this
+                         mode, with the button to switch it; without any, what one combo with
+                         a maximum is missing, only to read (D45). Same twins as the lines
                          (CartView::renderComboHints and its TS port); hidden while empty. --}}
                     <div class="combo-hints" data-combo-hints{{ $hintsHtml === '' ? ' hidden' : '' }}>{!! $hintsHtml !!}</div>
 

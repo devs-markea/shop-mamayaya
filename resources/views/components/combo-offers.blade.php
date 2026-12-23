@@ -3,6 +3,14 @@
     card per combo: name and discount label, where it applies, its dishes with their
     quantity (and which are optional) and the "from" price.
 
+    A dish whose row asks for one variant says it ("3× Taco Con queso"), and a combo that
+    asks for variants of this page's dish says which one to pick ("Aplica con Taco Con
+    queso", D43). Same card and same styles: the line reuses the card's note.
+
+    A combo with `maxUnits` lets the buyer choose (D44): it says how many dishes complete it,
+    and an optional dish's quantity is its cap ("Hasta 2×"), or "puedes repetirlo" when it has
+    none (0).
+
     The note up top is what keeps the buyer from expecting "Agregar" to add the combo:
     a combo isn't a product, the cart forms it when the order completes it.
 
@@ -29,21 +37,31 @@
                     @endif
                 </div>
 
+                @if ($offer['maxUnits'])
+                    <p class="combo-offer__note">Elige {{ $offer['maxUnits'] }} platillos en total{{ collect($offer['items'])->contains('required', true) ? ', contando los obligatorios' : '' }}</p>
+                @endif
+
                 <ul class="combo-offer__items list-unstyled">
                     @foreach ($offer['items'] as $item)
                         <li>
-                            {{ $item['quantity'] }}×
+                            @if ($item['quantity'] > 0)
+                                {{ $offer['maxUnits'] && ! $item['required'] ? 'Hasta ' : '' }}{{ $item['quantity'] }}×
+                            @endif
                             @if ($item['href'])
-                                <a href="{{ $item['href'] }}">{{ $item['name'] }}</a>
+                                <a href="{{ $item['href'] }}">{{ $item['name'] }}@if ($item['variant']) {{ $item['variant'] }}@endif</a>
                             @else
-                                {{ $item['name'] }}
+                                {{ $item['name'] }}@if ($item['variant']) {{ $item['variant'] }}@endif
                             @endif
                             @unless ($item['required'])
-                                <span class="combo-offer__optional">(opcional)</span>
+                                <span class="combo-offer__optional">({{ $offer['maxUnits'] && $item['quantity'] === 0 ? 'opcional, puedes repetirlo' : 'opcional' }})</span>
                             @endunless
                         </li>
                     @endforeach
                 </ul>
+
+                @if ($offer['appliesWith'])
+                    <p class="combo-offer__note">Aplica con {{ $offer['appliesWith'] }}</p>
+                @endif
 
                 <div class="combo-offer__foot">
                     {{-- A reference, like the cards': the cheapest variant of each dish,

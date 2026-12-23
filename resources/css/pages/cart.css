@@ -61,7 +61,7 @@
 
 /* ---------------------------------------------------------------------------
    Block: combo-hints — los avisos de modalidad de los combos ("Taquiza es solo
-   para recoger"). Los de "agrega mas productos" ya no se pintan (2026-12-21).
+   para recoger") o, sin ninguno, lo que le falta a un combo con maximo (D45).
    ---------------------------------------------------------------------------
    Un solo bloque con un renglon por aviso, sobre el fondo de .info-note: varios
    avisos sueltos pesaban demasiado y repetian el nombre del combo. Cada renglon
@@ -90,6 +90,15 @@
   font-size: 13px;
   font-weight: 500;
   line-height: 18px;
+}
+
+/* Lo que falta: varios renglones, con el icono en el primero. */
+.combo-hint--pending {
+  align-items: flex-start;
+}
+
+.combo-hint__items {
+  margin: 4px 0 0;
 }
 
 /* La accion: cambiar la modalidad, que arma el combo en el acto. */

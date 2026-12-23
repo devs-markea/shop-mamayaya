@@ -129,10 +129,54 @@ class CatalogServiceTest extends TestCase
         // The page's own dish and a dish without a page aren't linked; a missing
         // `required` counts as required.
         $this->assertSame([
-            ['quantity' => 3, 'name' => 'Taco', 'href' => null, 'required' => true],
-            ['quantity' => 1, 'name' => 'Refresco', 'href' => '/mamayaya/refresco', 'required' => false],
-            ['quantity' => 1, 'name' => 'Salsa', 'href' => null, 'required' => true],
+            ['quantity' => 3, 'name' => 'Taco', 'variant' => null, 'href' => null, 'required' => true],
+            ['quantity' => 1, 'name' => 'Refresco', 'variant' => null, 'href' => '/mamayaya/refresco', 'required' => false],
+            ['quantity' => 1, 'name' => 'Salsa', 'variant' => null, 'href' => null, 'required' => true],
         ], $offers[0]['items']);
+        // Any variant of the page's dish counts: nothing to say about variants.
+        $this->assertNull($offers[0]['appliesWith']);
         $this->assertSame([], CatalogService::comboOffers(['slug' => 'taco']));
+    }
+
+    /**
+     * A combo row can ask for one variant (D40 of the combo rules): each dish names it, and a
+     * combo that asks for variants of the page's dish says which one to pick (D43).
+     */
+    #[Test]
+    public function los_combos_dicen_la_variante_que_piden(): void
+    {
+        $taco = fn (string $variant, int $quantity) => [
+            'productSlug' => 'taco', 'name' => 'Taco', 'quantity' => $quantity, 'required' => true,
+            'variant' => ['id' => '5', 'name' => $variant],
+        ];
+
+        $offers = CatalogService::comboOffers(['slug' => 'taco', 'combos' => [
+            ['name' => 'Taquiza con queso', 'label' => '20%', 'items' => [$taco('Con queso', 3)]],
+            ['name' => 'Par de tacos', 'label' => '−$10', 'items' => [
+                $taco('Con queso', 1),
+                $taco('Sencillo', 1),
+                ['productSlug' => 'refresco', 'name' => 'Refresco', 'quantity' => 1, 'variant' => null],
+            ]],
+            ['name' => 'Tres tacos', 'label' => '−$30', 'items' => [
+                ['productSlug' => 'taco', 'name' => 'Taco', 'quantity' => 3, 'variant' => null],
+            ]],
+            // A combo that asks for a variant of ANOTHER dish says nothing on this page.
+            ['name' => 'Torta grande', 'label' => '10%', 'items' => [
+                ['productSlug' => 'taco', 'name' => 'Taco', 'quantity' => 2],
+                ['productSlug' => 'torta', 'name' => 'Torta', 'quantity' => 1, 'variant' => ['id' => '9', 'name' => 'Grande']],
+            ]],
+        ]]);
+
+        $this->assertSame('Con queso', $offers[0]['items'][0]['variant']);
+        $this->assertSame('Taco Con queso', $offers[0]['appliesWith']);
+
+        $this->assertSame(['Con queso', 'Sencillo', null], array_column($offers[1]['items'], 'variant'));
+        $this->assertSame('Taco Con queso y Taco Sencillo', $offers[1]['appliesWith']);
+
+        $this->assertNull($offers[2]['appliesWith']);
+
+        $this->assertSame([null, 'Grande'], array_column($offers[3]['items'], 'variant'));
+        $this->assertNull($offers[3]['appliesWith']);
+        $this->assertNull($offers[0]['maxUnits']);
     }
 }
