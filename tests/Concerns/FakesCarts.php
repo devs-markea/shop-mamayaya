@@ -169,6 +169,21 @@ trait FakesCarts
         ], $overrides);
     }
 
+    /** What a combo with a maximum of 5 is missing (D45): one required dish and two to choose. */
+    protected function pendingHint(array $overrides = []): array
+    {
+        return $this->comboHint(array_replace([
+            'combo' => ['id' => '20', 'name' => 'Elige & <5>', 'label' => '20%', 'deliveryScope' => 'all', 'maxUnits' => 5],
+            'message' => 'Agrega 1× Torta y 2 platillos a elegir para completar Elige & <5>.',
+            'choose' => 2,
+            'missing' => [
+                ['productId' => '8', 'productSlug' => 'torta', 'name' => 'Torta', 'variantId' => null, 'variant' => null, 'quantity' => 1, 'required' => true],
+                ['productId' => '5', 'productSlug' => 'taco', 'name' => 'Taco', 'variantId' => '51', 'variant' => 'Con queso', 'quantity' => 2, 'required' => false],
+                ['productId' => '9', 'productSlug' => 'refresco', 'name' => 'Refresco', 'variantId' => null, 'variant' => null, 'quantity' => 1, 'required' => false],
+            ],
+        ], $overrides));
+    }
+
     /**
      * Case E3 of the combo rules, for pickup: 4 tacos and a soda. The Taquiza takes three
      * tacos and the soda; the fourth taco is left over at list price. Plus a second,

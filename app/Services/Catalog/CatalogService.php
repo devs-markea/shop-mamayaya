@@ -463,28 +463,83 @@ class CatalogService
      * "from" price the API resolves with the cheapest variant of each dish, optional ones
      * included. It computes no amount.
      *
-     * @return list<array{name: string, label: string, scope: ?string, items: list<array{quantity: int, name: string, href: ?string, required: bool}>, originalPrice: float|int, finalPrice: float|int, repeatable: bool}>
+     * A combo row can ask for one variant of its dish (D40 of the combo rules): the API sends
+     * it in `items[].variant`, and only that variant counts. Each dish carries it (`variant`,
+     * "3× Taco Con queso"), and when the combo asks for variants of the page's own dish,
+     * `appliesWith` names them ("Taco Con queso"), so the buyer picks that one (D43). A combo
+     * that takes any variant of it says nothing about variants, as before. Nothing is
+     * deduced: the API says which variant each row asks for.
+     *
+     * @return list<array{name: string, label: string, scope: ?string, items: list<array{quantity: int, name: string, variant: ?string, href: ?string, required: bool}>, appliesWith: ?string, originalPrice: float|int, finalPrice: float|int, repeatable: bool}>
      */
     public static function comboOffers(array $product): array
     {
         $self = (string) ($product['slug'] ?? '');
 
-        return array_values(array_map(fn (array $combo) => [
-            'name' => (string) $combo['name'],
-            'label' => (string) $combo['label'],
-            'scope' => self::COMBO_SCOPE_LABEL[$combo['deliveryScope'] ?? 'all'] ?? null,
-            'items' => array_map(fn (array $item) => [
-                'quantity' => (int) $item['quantity'],
-                'name' => (string) $item['name'],
-                'href' => ($item['productSlug'] ?? '') !== '' && (string) $item['productSlug'] !== $self
-                    ? self::productHref(['slug' => $item['productSlug']])
-                    : null,
-                'required' => (bool) ($item['required'] ?? true),
-            ], $combo['items'] ?? []),
-            'originalPrice' => $combo['originalPrice'] ?? 0,
-            'finalPrice' => $combo['finalPrice'] ?? 0,
-            'repeatable' => (bool) ($combo['repeatable'] ?? false),
-        ], array_filter($product['combos'] ?? [], 'is_array')));
+        return array_values(array_map(function (array $combo) use ($self) {
+            $items = array_values(array_filter($combo['items'] ?? [], 'is_array'));
+
+            return [
+                'name' => (string) $combo['name'],
+                'label' => (string) $combo['label'],
+                'scope' => self::COMBO_SCOPE_LABEL[$combo['deliveryScope'] ?? 'all'] ?? null,
+                'items' => array_map(fn (array $item) => [
+                    'quantity' => (int) $item['quantity'],
+                    'name' => (string) $item['name'],
+                    'variant' => self::comboVariant($item),
+                    'href' => ($item['productSlug'] ?? '') !== '' && (string) $item['productSlug'] !== $self
+                        ? self::productHref(['slug' => $item['productSlug']])
+                        : null,
+                    'required' => (bool) ($item['required'] ?? true),
+                ], $items),
+                'appliesWith' => self::comboAppliesWith($items, $self),
+                'originalPrice' => $combo['originalPrice'] ?? 0,
+                'finalPrice' => $combo['finalPrice'] ?? 0,
+                'repeatable' => (bool) ($combo['repeatable'] ?? false),
+                // Units that complete the combo, required and optional together (D44); null = no choice.
+                'maxUnits' => isset($combo['maxUnits']) ? (int) $combo['maxUnits'] : null,
+            ];
+        }, array_filter($product['combos'] ?? [], 'is_array')));
+    }
+
+    /** The variant a combo row asks for, or null when any counts (or the API predates D40). */
+    private static function comboVariant(array $item): ?string
+    {
+        $name = trim((string) (($item['variant'] ?? null)['name'] ?? ''));
+
+        return $name === '' ? null : $name;
+    }
+
+    /**
+     * The variants of the page's own dish that the combo asks for, as the buyer should pick
+     * them: "Taco Con queso", or "Pizza Grande y Pizza Chica" when it asks for two (D41).
+     * Null when the dish isn't in it, or when one of its rows takes any variant.
+     *
+     * @param  list<array<string, mixed>>  $items
+     */
+    private static function comboAppliesWith(array $items, string $self): ?string
+    {
+        $own = array_filter($items, fn (array $item) => $self !== '' && (string) ($item['productSlug'] ?? '') === $self);
+
+        $names = [];
+
+        foreach ($own as $item) {
+            $variant = self::comboVariant($item);
+
+            if ($variant === null) {
+                return null;
+            }
+
+            $names[] = trim((string) $item['name'] . ' ' . $variant);
+        }
+
+        if ($names === []) {
+            return null;
+        }
+
+        $last = array_pop($names);
+
+        return $names === [] ? $last : implode(', ', $names) . ' y ' . $last;
     }
 
     /**

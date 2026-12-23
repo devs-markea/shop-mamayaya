@@ -65,20 +65,26 @@ final class CartView
     }
 
     /**
-     * The combos' MODE notices ("Taquiza es solo para recoger"), one row each in a
-     * single block. The text comes written by the ERP. PHP port of renderComboHints()
-     * in cart-view.ts.
+     * The combos' notices, in a single block. PHP port of renderComboHints() in
+     * cart-view.ts. Two kinds, never together:
      *
-     * The 'missing' ones ("Agrega 1× Taco…") aren't painted, by the user's decision
-     * (2026-12-21): the cart doesn't offer combos. What each combo takes is already on
-     * the card and the dish page, which is where its variants and customizations are
-     * chosen. The API still sends them, and the AI agent uses them.
+     *   - MODE ("Taquiza es solo para recoger"), one row each, written by the ERP and
+     *     with the button that switches it. They go first: the combo is already complete.
+     *   - Without any, what ONE combo with a maximum is missing (D45): how many dishes and
+     *     which ones, only to read. If several are started, the closest to completion.
+     *
+     * What a combo without a maximum is missing isn't painted, by the user's decision
+     * (D39, 2026-12-21). The API still sends it, and the AI agent uses it.
      *
      * @param  list<array>  $hints  `comboHints` of GET /api/cart.
      */
     public static function renderComboHints(array $hints): string
     {
-        $hints = array_filter($hints, fn (array $hint) => ($hint['type'] ?? null) === 'deliveryType');
+        $modes = array_filter($hints, fn (array $hint) => ($hint['type'] ?? null) === 'deliveryType');
+
+        if ($modes === []) {
+            return self::pendingComboHtml($hints);
+        }
 
         return implode('', array_map(function (array $hint) {
             $info = Icons::html('info', 'sm');
@@ -93,7 +99,61 @@ final class CartView
               {$action}
             </div>
             HTML;
-        }, $hints));
+        }, $modes));
+    }
+
+    /**
+     * What the combo with a maximum closest to completion is missing: the count and its
+     * dishes, required or optional. No button: the buyer only reads it. Empty without one.
+     */
+    private static function pendingComboHtml(array $hints): string
+    {
+        $pending = null;
+        $left = 0;
+
+        foreach ($hints as $hint) {
+            if (($hint['type'] ?? null) !== 'missing' || empty($hint['combo']['maxUnits'])) {
+                continue;
+            }
+
+            $units = self::unitsLeft($hint);
+
+            if ($units > 0 && ($pending === null || $units < $left)) {
+                $pending = $hint;
+                $left = $units;
+            }
+        }
+
+        if ($pending === null) {
+            return '';
+        }
+
+        $info = Icons::html('info', 'sm');
+        $label = Js::escapeHtml((string) $pending['combo']['label']);
+        $name = Js::escapeHtml((string) $pending['combo']['name']);
+        $count = $left === 1 ? 'Te falta 1 platillo' : "Te faltan {$left} platillos";
+        $items = implode('', array_map(function (array $item) {
+            $dish = Js::escapeHtml(trim($item['name'].' '.($item['variant'] ?? '')));
+
+            return $item['required']
+                ? "<li>{$item['quantity']}× {$dish} (obligatorio)</li>"
+                : "<li>Hasta {$item['quantity']}× {$dish} (opcional)</li>";
+        }, $pending['missing']));
+
+        return <<<HTML
+        <div class="combo-hint combo-hint--pending">
+          {$info}
+          <div class="combo-hint__text"><strong>Combo {$label}</strong> · {$count} para completar {$name}:<ul class="combo-hint__items list-unstyled">{$items}</ul></div>
+        </div>
+        HTML;
+    }
+
+    /** Units a combo with a maximum still needs: its required dishes plus the ones to choose. */
+    private static function unitsLeft(array $hint): int
+    {
+        $required = array_filter($hint['missing'], fn (array $item) => $item['required']);
+
+        return (int) ($hint['choose'] ?? 0) + array_sum(array_column($required, 'quantity'));
     }
 
     /** A mode notice's action: the combo would form in the other mode, so switch it right here. */
