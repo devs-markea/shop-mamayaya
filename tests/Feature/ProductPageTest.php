@@ -198,6 +198,81 @@ class ProductPageTest extends TestCase
             ->assertSeeInOrder(['Taquiza', 'Pareja']);
     }
 
+    /**
+     * D43 of the combo rules: a combo that asks for one variant names it, and says which
+     * variant of this dish it applies with. The badge is still «Combo».
+     */
+    #[Test]
+    public function los_combos_dicen_con_que_variante_aplican(): void
+    {
+        $this->fakeProduct(Http::response(['data' => $this->productDetail([
+            'promotion' => null,
+            'combos' => [
+                [
+                    'id' => '20', 'name' => 'Taquiza con queso', 'label' => '20%', 'deliveryScope' => 'all', 'repeatable' => false,
+                    'discount' => ['kind' => 'percentage', 'value' => 20],
+                    'items' => [
+                        ['productId' => '1', 'productSlug' => 'tacos-al-pastor', 'name' => 'Tacos al pastor', 'image' => null, 'variant' => ['id' => '3', 'name' => 'Con queso'], 'quantity' => 3, 'required' => true],
+                        ['productId' => '7', 'productSlug' => 'refresco', 'name' => 'Refresco', 'image' => null, 'variant' => ['id' => '9', 'name' => 'Grande'], 'quantity' => 1, 'required' => true],
+                    ],
+                    'originalPrice' => 150, 'finalPrice' => 120, 'savings' => 30,
+                ],
+                [
+                    'id' => '21', 'name' => 'Tres tacos', 'label' => '−$30', 'deliveryScope' => 'all', 'repeatable' => false,
+                    'discount' => ['kind' => 'fixed', 'value' => 30],
+                    'items' => [
+                        ['productId' => '1', 'productSlug' => 'tacos-al-pastor', 'name' => 'Tacos al pastor', 'image' => null, 'variant' => null, 'quantity' => 3, 'required' => true],
+                    ],
+                    'originalPrice' => 105, 'finalPrice' => 75, 'savings' => 30,
+                ],
+            ],
+        ])]));
+
+        $this->get('/mamayaya/tacos-al-pastor')
+            ->assertOk()
+            ->assertSee('<span class="promo-badge__label">Combo</span>', false)
+            ->assertSee('Tacos al pastor Con queso')
+            ->assertSee('<a href="/mamayaya/refresco">Refresco Grande</a>', false)
+            ->assertSee('<p class="combo-offer__note">Aplica con Tacos al pastor Con queso</p>', false)
+            // The combo that takes any variant says nothing about variants.
+            ->assertSeeInOrder(['Taquiza con queso', 'Aplica con', 'Tres tacos'])
+            ->assertSee('Aplica con', false);
+
+        $this->assertSame(1, substr_count($this->get('/mamayaya/tacos-al-pastor')->getContent(), 'Aplica con'));
+    }
+
+    /** A combo with a maximum says how many to choose and each optional dish's cap (D44). */
+    #[Test]
+    public function un_combo_con_maximo_dice_cuantos_se_eligen(): void
+    {
+        $item = fn (string $name, int $quantity, bool $required) => [
+            'productId' => '7', 'productSlug' => strtolower($name), 'name' => $name, 'image' => null,
+            'variant' => null, 'quantity' => $quantity, 'required' => $required,
+        ];
+        $combo = fn (string $name, array $items) => [
+            'id' => '20', 'name' => $name, 'label' => '20%', 'deliveryScope' => 'all', 'repeatable' => false,
+            'discount' => ['kind' => 'percentage', 'value' => 20], 'maxUnits' => 5, 'items' => $items,
+            'originalPrice' => 175, 'finalPrice' => 140, 'savings' => 35,
+        ];
+
+        $this->fakeProduct(Http::response(['data' => $this->productDetail(['promotion' => null, 'combos' => [
+            $combo('Elige', [$item('Refresco', 2, false), $item('Torta', 0, false)]),
+            $combo('Mixto', [$item('Agua', 1, true), $item('Flan', 0, false)]),
+        ]])]));
+
+        $html = preg_replace('/\s+/', ' ', $this->get('/mamayaya/tacos-al-pastor')->assertOk()->getContent());
+
+        $this->assertStringContainsString('<p class="combo-offer__note">Elige 5 platillos en total</p>', $html);
+        $this->assertStringContainsString('Elige 5 platillos en total, contando los obligatorios', $html);
+        $this->assertStringContainsString('Hasta 2× <a href="/mamayaya/refresco">', $html);
+        $this->assertStringContainsString('<li> <a href="/mamayaya/torta">', $html);
+        $this->assertStringContainsString('<li> 1× <a href="/mamayaya/agua">', $html);
+        $this->assertStringNotContainsString('0×', $html);
+        // Without a cap of its own (Torta, Flan) it can be repeated; with one (Refresco), no.
+        $this->assertSame(2, substr_count($html, '(opcional, puedes repetirlo)'));
+        $this->assertSame(1, substr_count($html, '(opcional)'));
+    }
+
     #[Test]
     public function sin_combos_no_hay_seccion(): void
     {

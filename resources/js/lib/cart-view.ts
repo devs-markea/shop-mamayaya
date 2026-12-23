@@ -166,13 +166,18 @@ export type CartLine = CartItemLine | CartPromoGroupLine | CartComboLine;
  */
 export interface ComboHint {
   type: 'missing' | 'deliveryType';
-  combo: { id: string; name: string; label: string; deliveryScope: ComboScope };
+  /** `maxUnits`: las unidades que completan un combo con maximo (D44); null si no lo tiene. */
+  combo: { id: string; name: string; label: string; deliveryScope: ComboScope; maxUnits?: number | null };
   message: string;
+  /** Cuantas unidades faltan por elegir entre los opcionales; 0 sin maximo. */
+  choose?: number;
   /** Vacio en 'deliveryType'. Trae tambien los opcionales, con `required: false`. */
   missing: Array<{
     productId: string;
     productSlug: string | null;
     name: string;
+    /** La variante que pide la fila, o null si vale cualquiera. */
+    variant?: string | null;
     quantity: number;
     required: boolean;
   }>;
@@ -697,19 +702,57 @@ function hintActionHtml(hint: ComboHint): string {
   return `<button class="combo-hint__action btn-plain" type="button" data-switch-delivery="${pickup ? 'pickup' : 'delivery'}">${pickup ? 'Pedir para recoger' : 'Pedir a domicilio'}</button>`;
 }
 
+/** Las unidades que le faltan a un combo con maximo: sus obligatorios y las que se eligen. */
+function unitsLeft(hint: ComboHint): number {
+  return hint.missing.reduce((sum, item) => (item.required ? sum + item.quantity : sum), hint.choose ?? 0);
+}
+
 /**
- * Los avisos de MODALIDAD de los combos ("Taquiza es solo para recoger"), en un solo
- * bloque y un renglon por aviso. El texto llega escrito del ERP: aqui solo se le
- * antepone que combo es.
+ * Lo que le falta al combo con maximo mas cerca de completarse: cuantos platillos y
+ * cuales, obligatorios u opcionales. Sin boton: el comprador solo lo lee. Vacio si no hay.
+ */
+function pendingComboHtml(hints: ComboHint[]): string {
+  const [pending] = hints
+    .filter((hint) => hint.type === 'missing' && hint.combo.maxUnits && unitsLeft(hint) > 0)
+    .sort((a, b) => unitsLeft(a) - unitsLeft(b));
+
+  if (!pending) return '';
+
+  const left = unitsLeft(pending);
+  const count = left === 1 ? 'Te falta 1 platillo' : `Te faltan ${left} platillos`;
+  const items = pending.missing
+    .map((item) => {
+      const dish = escape(`${item.name} ${item.variant ?? ''}`.trim());
+
+      return item.required
+        ? `<li>${item.quantity}× ${dish} (obligatorio)</li>`
+        : `<li>Hasta ${item.quantity}× ${dish} (opcional)</li>`;
+    })
+    .join('');
+
+  return `<div class="combo-hint combo-hint--pending">
+  ${iconHtml('info', 'sm')}
+  <div class="combo-hint__text"><strong>Combo ${escape(pending.combo.label)}</strong> · ${count} para completar ${escape(pending.combo.name)}:<ul class="combo-hint__items list-unstyled">${items}</ul></div>
+</div>`;
+}
+
+/**
+ * Los avisos de los combos, en un solo bloque. Dos clases, nunca juntas:
  *
- * Los de 'missing' ("Agrega 1× Taco…") no se pintan, por decision del usuario
- * (2026-12-21): el carrito no ofrece combos. Lo que lleva cada combo ya lo dicen la
- * tarjeta y la pagina del platillo, que es donde se eligen sus variantes y
- * personalizaciones. La API los sigue mandando, y el agente los usa.
+ *   - MODALIDAD ("Taquiza es solo para recoger"), un renglon por aviso, con el texto del
+ *     ERP y el boton que la cambia. Van primero: el combo ya esta completo.
+ *   - Sin ninguno, lo que le falta a UN combo con maximo (D45): cuantos platillos y
+ *     cuales, solo para leer. Con varios empezados, el mas cerca de completarse.
+ *
+ * Lo que le falta a un combo sin maximo no se pinta, por decision del usuario (D39,
+ * 2026-12-21). La API lo sigue mandando, y el agente lo usa.
  */
 export function renderComboHints(hints: ComboHint[]): string {
-  return hints
-    .filter((hint) => hint.type === 'deliveryType')
+  const modes = hints.filter((hint) => hint.type === 'deliveryType');
+
+  if (modes.length === 0) return pendingComboHtml(hints);
+
+  return modes
     .map(
       (hint) => `<div class="combo-hint">
   ${iconHtml('info', 'sm')}

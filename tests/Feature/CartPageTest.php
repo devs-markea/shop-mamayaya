@@ -182,7 +182,20 @@ class CartPageTest extends TestCase
             ->assertSee('<div class="combo-hints" data-combo-hints hidden></div>', false);
     }
 
-    /** "Agrega 1× Taco…" alone isn't painted: the block stays hidden (2026-12-21). */
+    /** What a combo with a maximum is missing is said, with no button (D45). */
+    #[Test]
+    public function un_combo_con_maximo_dice_lo_que_le_falta(): void
+    {
+        $this->fakeCart(Http::response(['data' => $this->cart(['comboHints' => [$this->pendingHint()]])]));
+
+        $this->visit()
+            ->assertOk()
+            ->assertSee('<div class="combo-hints" data-combo-hints>', false)
+            ->assertSee('Te faltan 3 platillos para completar')
+            ->assertSee('<li>1× Torta (obligatorio)</li>', false);
+    }
+
+    /** "Agrega 1× Taco…" of a combo without a maximum isn't painted: the block stays hidden (D39). */
     #[Test]
     public function con_solo_avisos_de_lo_que_falta_el_bloque_queda_oculto(): void
     {

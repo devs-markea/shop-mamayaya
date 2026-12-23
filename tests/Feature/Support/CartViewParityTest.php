@@ -32,6 +32,9 @@ class CartViewParityTest extends TestCase
             // Combos: the `combo` line, the leftover units and the "add more" notices.
             ['cart' => $this->comboCart(), 'assetBase' => 'https://erp.test/'],
             ['cart' => $this->comboCart(['items' => [], 'comboHints' => []]), 'assetBase' => 'https://erp.test/tienda'],
+            // What a combo with a maximum is missing: alone, and among several.
+            ['cart' => $this->cart(['comboHints' => [$this->pendingHint()]]), 'assetBase' => 'https://erp.test'],
+            ['cart' => $this->cart(['comboHints' => $this->severalPending()]), 'assetBase' => 'https://erp.test'],
         ];
 
         $process = new Process(['node', base_path('tests/js/render-cart-lines.mjs')], base_path(), timeout: 60);
@@ -73,12 +76,51 @@ class CartViewParityTest extends TestCase
         $this->assertStringNotContainsString('Algo nuevo', $html);
     }
 
+    /** One without a maximum, two tied at one dish and one farther away. */
+    private function severalPending(): array
+    {
+        $one = fn (string $id, string $name) => $this->pendingHint([
+            'combo' => ['id' => $id, 'name' => $name, 'label' => '10%', 'deliveryScope' => 'all', 'maxUnits' => 3],
+            'choose' => 1,
+            'missing' => [['productId' => '9', 'productSlug' => null, 'name' => 'Refresco', 'variant' => null, 'quantity' => 1, 'required' => false]],
+        ]);
+
+        return [$this->comboHint(), $this->pendingHint(), $one('21', 'Cercano'), $one('22', 'Empatado')];
+    }
+
+    /** What a combo with a maximum is missing: count and dishes, as text (D45). */
+    #[Test]
+    public function un_combo_con_maximo_dice_que_platillos_le_faltan(): void
+    {
+        $html = CartView::renderComboHints([$this->pendingHint()]);
+
+        $this->assertStringContainsString('<strong>Combo 20%</strong> · Te faltan 3 platillos para completar Elige &amp; &lt;5&gt;:', $html);
+        $this->assertStringContainsString('<li>1× Torta (obligatorio)</li><li>Hasta 2× Taco Con queso (opcional)</li><li>Hasta 1× Refresco (opcional)</li>', $html);
+        $this->assertStringNotContainsString('<button', $html);
+        $this->assertStringNotContainsString('<a ', $html);
+    }
+
+    /** A single notice: the closest to completion, and none next to a mode one (D45). */
+    #[Test]
+    public function solo_sale_un_aviso_de_lo_que_falta(): void
+    {
+        $html = CartView::renderComboHints($this->severalPending());
+
+        $this->assertSame(1, substr_count($html, 'class="combo-hint '));
+        $this->assertStringContainsString('Te falta 1 platillo para completar Cercano:', $html);
+
+        $withMode = CartView::renderComboHints([...$this->comboCart()['comboHints'], $this->pendingHint()]);
+
+        $this->assertStringContainsString('Pareja es solo a domicilio.', $withMode);
+        $this->assertStringNotContainsString('para completar', $withMode);
+    }
+
     /**
-     * Only the mode notices, with their button. The "add more products" ones aren't painted
-     * (2026-12-21): the cart doesn't offer combos.
+     * The mode notices, with their button. What a combo without a maximum is missing isn't
+     * painted (D39): the cart doesn't offer combos.
      */
     #[Test]
-    public function solo_se_pintan_los_avisos_de_modalidad(): void
+    public function los_avisos_de_un_combo_sin_maximo_son_solo_los_de_modalidad(): void
     {
         $hints = $this->comboCart()['comboHints'];
         $html = CartView::renderComboHints($hints);
